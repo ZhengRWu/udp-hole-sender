@@ -14,7 +14,7 @@ use gpui::{
 use punch_core::{
     Command, ConnectionPhase, CoreEvent, Direction, Engine, EngineConfig, LogLevel, PathMode,
     RelayReason, RoomRole, RoomStatus, SignalingState, TransferRecord, TransferSnapshot,
-    TransferState,
+    TransferState, i18n, t, tf,
 };
 use punch_proto::{NatReport, NatType, PeerInfo, is_valid_room_code, normalize_room_code};
 
@@ -209,11 +209,18 @@ impl AppView {
                     let saved = PersistedConfig {
                         server_url: self.server_url.clone(),
                         download_dir: Some(self.download_dir.clone()),
+                        language: Some(i18n::current()),
                     };
                     if let Err(e) = config::save(&saved) {
-                        self.error_banner = Some(format!("保存接收目录配置失败：{e}"));
+                        self.error_banner = Some(tf!(
+                            "保存接收目录配置失败：{e}",
+                            "Failed to save download directory: {e}"
+                        ));
                     }
-                    self.toast = Some(("接收目录已更新".to_string(), Instant::now()));
+                    self.toast = Some((
+                        t!("接收目录已更新", "Download directory updated").to_string(),
+                        Instant::now(),
+                    ));
                     *changed = true;
                 }
             }
@@ -423,15 +430,44 @@ impl AppView {
 
     fn phase_short(&self) -> (&'static str, u32) {
         match &self.phase {
-            ConnectionPhase::Idle => ("空闲", TEXT_3),
-            ConnectionPhase::WaitingForPeer { .. } => ("等待对端加入房间", ACCENT),
-            ConnectionPhase::ExchangingCandidates => ("交换候选地址", BLUE),
-            ConnectionPhase::Punching => ("UDP 打洞中", BLUE),
-            ConnectionPhase::DirectConnected { .. } => ("P2P 直连已建立", GREEN),
-            ConnectionPhase::RelayRequested { .. } => ("正在申请 TURN 中继", AMBER),
-            ConnectionPhase::RelayConnecting { .. } => ("正在绑定 TURN 中继", AMBER),
-            ConnectionPhase::RelayConnected { .. } => ("TURN 中继已连通", AMBER),
+            ConnectionPhase::Idle => (t!("空闲", "Idle"), TEXT_3),
+            ConnectionPhase::WaitingForPeer { .. } => {
+                (t!("等待对端加入房间", "Waiting for peer to join"), ACCENT)
+            }
+            ConnectionPhase::ExchangingCandidates => {
+                (t!("交换候选地址", "Exchanging candidates"), BLUE)
+            }
+            ConnectionPhase::Punching => (t!("UDP 打洞中", "UDP punching"), BLUE),
+            ConnectionPhase::DirectConnected { .. } => {
+                (t!("P2P 直连已建立", "P2P direct connected"), GREEN)
+            }
+            ConnectionPhase::RelayRequested { .. } => {
+                (t!("正在申请 TURN 中继", "Requesting TURN relay"), AMBER)
+            }
+            ConnectionPhase::RelayConnecting { .. } => {
+                (t!("正在绑定 TURN 中继", "Binding TURN relay"), AMBER)
+            }
+            ConnectionPhase::RelayConnected { .. } => {
+                (t!("TURN 中继已连通", "TURN relay connected"), AMBER)
+            }
         }
+    }
+
+    /// Switch between Chinese and English and persist the choice.
+    fn toggle_language(&mut self, cx: &mut Context<Self>) {
+        i18n::toggle();
+        let saved = PersistedConfig {
+            server_url: self.server_url.clone(),
+            download_dir: Some(self.download_dir.clone()),
+            language: Some(i18n::current()),
+        };
+        if let Err(e) = config::save(&saved) {
+            self.error_banner = Some(tf!(
+                "保存语言配置失败：{e}",
+                "Failed to save language setting: {e}"
+            ));
+        }
+        cx.notify();
     }
 
     fn set_toast(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
@@ -448,9 +484,10 @@ impl AppView {
             return;
         }
         if self.dialog_rx.is_some() {
-            self.set_toast("文件选择窗口已打开", cx);
+            self.set_toast(t!("文件选择窗口已打开", "File dialog is already open"), cx);
             return;
         }
+        let dialog_title = t!("选择要发送的文件（可多选）", "Choose files to send (multiple allowed)");
         let (tx, rx) = std::sync::mpsc::channel();
         // Native Windows dialogs run a modal message loop and initialize COM on the
         // calling thread. Doing that on GPUI's UI thread re-enters the window procedure
@@ -458,7 +495,7 @@ impl AppView {
         // on a dedicated STA thread and reports back through this channel.
         std::thread::spawn(move || {
             let picked = rfd::FileDialog::new()
-                .set_title("选择要发送的文件（可多选）")
+                .set_title(dialog_title)
                 .pick_files();
             let _ = tx.send(DialogResult::PickFiles(picked));
         });
@@ -471,7 +508,13 @@ impl AppView {
             return;
         }
         let Some(code) = normalize_room_code(self.room_field.text()) else {
-            self.error_banner = Some("请输入完整的 6 位房间码（字母数字，不含 0/O/1/I）".into());
+            self.error_banner = Some(
+                t!(
+                    "请输入完整的 6 位房间码（字母数字，不含 0/O/1/I）",
+                    "Enter the complete 6-character room code (letters/digits, excluding 0/O/1/I)"
+                )
+                .into(),
+            );
             cx.notify();
             return;
         };
@@ -484,14 +527,15 @@ impl AppView {
 
     fn pick_download_dir(&mut self, cx: &mut Context<Self>) {
         if self.dialog_rx.is_some() {
-            self.set_toast("文件选择窗口已打开", cx);
+            self.set_toast(t!("文件选择窗口已打开", "File dialog is already open"), cx);
             return;
         }
+        let dialog_title = t!("选择接收文件保存目录", "Choose download directory");
         let (tx, rx) = std::sync::mpsc::channel();
         // See `pick_and_host` for why the dialog must not run on the UI thread.
         std::thread::spawn(move || {
             let picked = rfd::FileDialog::new()
-                .set_title("选择接收文件保存目录")
+                .set_title(dialog_title)
                 .pick_folder();
             let _ = tx.send(DialogResult::PickFolder(picked));
         });
@@ -784,9 +828,10 @@ impl AppView {
         let saved = PersistedConfig {
             server_url: normalized.clone(),
             download_dir: Some(self.download_dir.clone()),
+            language: Some(i18n::current()),
         };
         if let Err(e) = config::save(&saved) {
-            self.server_error = Some(format!("保存配置失败：{e}"));
+            self.server_error = Some(tf!("保存配置失败：{e}", "Failed to save config: {e}"));
             cx.notify();
             return;
         }
@@ -801,9 +846,9 @@ impl AppView {
             self.logs.push(LogEntry {
                 time,
                 level: LogLevel::Info,
-                message: format!("信令服务器配置已保存：{normalized}"),
+                message: tf!("信令服务器配置已保存：{normalized}", "Signaling server saved: {normalized}"),
             });
-            self.set_toast("服务器配置已保存", cx);
+            self.set_toast(t!("服务器配置已保存", "Server settings saved"), cx);
             return;
         }
         self.restart_engine(normalized, cx);
@@ -844,9 +889,9 @@ impl AppView {
         self.logs.push(LogEntry {
             time,
             level: LogLevel::Info,
-            message: format!("已切换信令服务器：{server_url}"),
+            message: tf!("已切换信令服务器：{server_url}", "Signaling server switched: {server_url}"),
         });
-        self.set_toast(format!("已切换至 {server_url}"), cx);
+        self.set_toast(tf!("已切换至 {server_url}", "Switched to {server_url}"), cx);
     }
 
     // -----------------------------------------------------------------------
@@ -855,9 +900,9 @@ impl AppView {
 
     fn render_top_bar(&self, cx: &mut Context<Self>) -> Div {
         let (sig_text, sig_color) = match &self.signaling {
-            SignalingState::Connecting => ("信令连接中", BLUE),
-            SignalingState::Connected { .. } => ("信令已连接", GREEN),
-            SignalingState::Disconnected { .. } => ("信令已断开", RED),
+            SignalingState::Connecting => (t!("信令连接中", "Signal · Connecting"), BLUE),
+            SignalingState::Connected { .. } => (t!("信令已连接", "Signal · Connected"), GREEN),
+            SignalingState::Disconnected { .. } => (t!("信令已断开", "Signal · Offline"), RED),
         };
 
         // Right-hand status cluster (everything before the window buttons).
@@ -865,12 +910,12 @@ impl AppView {
         right = right.child(chip_with_dot(sig_text, sig_color));
         if let Some(nat) = self.nat_type() {
             right = right.child(chip_with_dot(
-                format!("NAT · {}", nat.label_zh()),
+                format!("NAT · {}", i18n::nat_label(nat)),
                 nat_color(nat),
             ));
         }
         if self.is_relay_active() {
-            right = right.child(pill("TURN 中继兜底", AMBER_TEXT, AMBER_BG));
+            right = right.child(pill(t!("TURN 中继兜底", "TURN Fallback"), AMBER_TEXT, AMBER_BG));
         }
         if let Some((toast, _)) = &self.toast {
             right = right.child(
@@ -901,7 +946,7 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x5EEAD4)))
-                    .child("重新连接")
+                    .child(t!("重新连接", "Reconnect"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.error_banner = None;
                         this.send(Command::Reconnect);
@@ -909,6 +954,27 @@ impl AppView {
                     })),
             );
         }
+
+        // Language switch: shows the language it will switch to.
+        let lang_label = t!("EN", "中文");
+        let lang_btn = div()
+            .id("lang-toggle")
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(10.))
+            .py(px(5.))
+            .rounded(px(7.))
+            .bg(rgb(BG_CARD))
+            .border_1()
+            .border_color(rgb(BORDER))
+            .text_size(px(11.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(TEXT_2))
+            .cursor_pointer()
+            .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(ACCENT_SOFT)))
+            .child(lang_label)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_language(cx)));
 
         // Brand block doubles as a drag handle for the frameless window.
         let brand = div()
@@ -932,7 +998,7 @@ impl AppView {
                             .line_height(px(17.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child("UDP 打洞传输"),
+                            .child(t!("UDP 打洞传输", "UDP File Transfer")),
                     )
                     .child(
                         div()
@@ -960,7 +1026,7 @@ impl AppView {
                 div()
                     .text_size(px(11.))
                     .text_color(rgb(TEXT_2))
-                    .child("传输工作台"),
+                    .child(t!("传输工作台", "Transfer Workspace")),
             );
 
         // Embedded window controls (replace the native Windows caption buttons).
@@ -1034,6 +1100,7 @@ impl AppView {
                     .h_full()
                     .window_control_area(WindowControlArea::Drag),
             )
+            .child(lang_btn)
             .child(right)
             .child(
                 div()
@@ -1055,7 +1122,7 @@ impl AppView {
         let focused = self.server_focus.is_focused(window);
         let config_hint = config::config_path()
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "无法确定配置目录".to_string());
+            .unwrap_or_else(|| t!("无法确定配置目录", "Cannot determine config directory").to_string());
 
         let mut card = div()
             .flex()
@@ -1079,7 +1146,7 @@ impl AppView {
                             .text_size(px(15.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child("信令服务器设置"),
+                            .child(t!("信令服务器设置", "Signaling Server Settings")),
                     )
                     .child(
                         div()
@@ -1107,7 +1174,10 @@ impl AppView {
                     .text_size(px(11.5))
                     .line_height(px(18.))
                     .text_color(rgb(TEXT_2))
-                    .child("配置用于房间配对与候选地址交换的 WebSocket 地址。保存后立即生效，并记入本地配置文件，下次启动自动使用。"),
+                    .child(t!(
+                        "配置用于房间配对与候选地址交换的 WebSocket 地址。保存后立即生效，并记入本地配置文件，下次启动自动使用。",
+                        "WebSocket address used for room pairing and candidate exchange. Changes take effect immediately, are saved to the local config file, and are reused on the next launch."
+                    )),
             )
             .child(
                 div()
@@ -1119,7 +1189,7 @@ impl AppView {
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_2))
-                            .child("服务器地址"),
+                            .child(t!("服务器地址", "Server Address")),
                     )
                     .child(
                         div()
@@ -1179,7 +1249,10 @@ impl AppView {
                             .text_size(px(11.))
                             .line_height(px(17.))
                             .text_color(rgb(TEXT_3))
-                            .child("支持 ws:// 与 wss://；只填 主机:端口 时会自动补全为 ws://主机:端口/ws。按 Enter 保存，Esc 取消。"),
+                            .child(t!(
+                                "支持 ws:// 与 wss://；只填 主机:端口 时会自动补全为 ws://主机:端口/ws。按 Enter 保存，Esc 取消。",
+                                "Supports ws:// and wss://; entering host:port is expanded to ws://host:port/ws. Press Enter to save, Esc to cancel."
+                            )),
                     ),
             );
 
@@ -1212,7 +1285,7 @@ impl AppView {
                         .flex_none()
                         .text_size(px(10.5))
                         .text_color(rgb(TEXT_3))
-                        .child("配置文件"),
+                        .child(t!("配置文件", "Config File")),
                 )
                 .child(
                     div()
@@ -1244,7 +1317,7 @@ impl AppView {
                         .text_color(rgb(TEXT_3))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(ACCENT_SOFT)))
-                        .child("恢复默认地址")
+                        .child(t!("恢复默认地址", "Restore Default"))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.server_field.set_text(DEFAULT_SERVER_URL);
                             this.server_error = None;
@@ -1272,7 +1345,7 @@ impl AppView {
                                 .text_color(rgb(TEXT_2))
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(TEXT)))
-                                .child("取消")
+                                .child(t!("取消", "Cancel"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.close_server_modal(window, cx);
                                 })),
@@ -1289,7 +1362,7 @@ impl AppView {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .cursor_pointer()
                                 .hover(|s| s.bg(rgb(0x5EEAD4)))
-                                .child("保存并连接")
+                                .child(t!("保存并连接", "Save & Connect"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.save_server_settings(window, cx);
                                 })),
@@ -1336,12 +1409,12 @@ impl AppView {
             .unwrap_or_else(|| "—".into());
         let nat_txt = self
             .nat_type()
-            .map(|n| n.label_zh())
-            .unwrap_or("探测中");
+            .map(i18n::nat_label)
+            .unwrap_or(t!("探测中", "Detecting"));
         let right = if self.is_relay_active() {
-            "TURN 中继兜底已触发".to_string()
+            t!("TURN 中继兜底已触发", "TURN relay fallback active").to_string()
         } else {
-            "UDP 打洞 · 直连优先".to_string()
+            t!("UDP 打洞 · 直连优先", "UDP punching · direct first").to_string()
         };
         div()
             .flex()
@@ -1360,9 +1433,9 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(format!("信令 {}", self.server_url))
+                    .child(tf!("信令 {}", "Signal {}", self.server_url))
                     .child(dot(0x3B444E, 3.0))
-                    .child(format!("本机节点 {}", peer_txt))
+                    .child(tf!("本机节点 {}", "Local node {}", peer_txt))
                     .child(dot(0x3B444E, 3.0))
                     .child(format!("NAT {}", nat_txt)),
             )
@@ -1371,7 +1444,7 @@ impl AppView {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(format!("接收目录 {}", self.download_dir.display()))
+                    .child(tf!("接收目录 {}", "Download dir {}", self.download_dir.display()))
                     .child(dot(0x3B444E, 3.0))
                     .child(right)
                     .child(dot(0x3B444E, 3.0))
@@ -1385,22 +1458,22 @@ impl AppView {
 
     fn render_sidebar(&self, cx: &mut Context<Self>) -> Div {
         let nat = self.nat_type();
-        let nat_txt = nat.map(|n| n.label_zh()).unwrap_or("探测中");
+        let nat_txt = nat.map(i18n::nat_label).unwrap_or(t!("探测中", "Detecting"));
         let nat_col = nat.map(nat_color).unwrap_or(TEXT_3);
         let public_txt = self
             .nat_report
             .as_ref()
             .map(|r| r.public_addr.to_string())
-            .unwrap_or_else(|| "正在探测...".into());
+            .unwrap_or_else(|| t!("正在探测...", "Detecting...").into());
         let node_txt = self
             .peer_id
             .map(|id| format!("{id:016X}"))
             .unwrap_or_else(|| "—".into());
 
         let sig_short = match &self.signaling {
-            SignalingState::Connecting => ("连接中", BLUE),
-            SignalingState::Connected { .. } => ("在线", GREEN),
-            SignalingState::Disconnected { .. } => ("离线", RED),
+            SignalingState::Connecting => (t!("连接中", "Connecting"), BLUE),
+            SignalingState::Connected { .. } => (t!("在线", "Online"), GREEN),
+            SignalingState::Disconnected { .. } => (t!("离线", "Offline"), RED),
         };
 
         let mut side = div()
@@ -1423,7 +1496,7 @@ impl AppView {
                             .text_size(px(11.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_3))
-                            .child("运行概览"),
+                            .child(t!("运行概览", "Overview")),
                     )
                     .child(
                         div()
@@ -1471,7 +1544,7 @@ impl AppView {
                                         div()
                                             .text_size(px(10.5))
                                             .text_color(rgb(TEXT_3))
-                                            .child("信令服务器"),
+                                            .child(t!("信令服务器", "Signaling Server")),
                                     )
                                     .child(
                                         div()
@@ -1484,7 +1557,7 @@ impl AppView {
                                             .text_color(rgb(ACCENT))
                                             .cursor_pointer()
                                             .hover(|s| s.bg(rgb(ACCENT_BG)))
-                                            .child("更改")
+                                            .child(t!("更改", "Change"))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.open_server_modal(window, cx);
                                             })),
@@ -1500,12 +1573,12 @@ impl AppView {
                             ),
                     ),
             )
-            .child(group_header("▾", "本机节点"))
+            .child(group_header("▾", t!("本机节点", "This Node")))
             .child(info_row(
                 "N",
                 nat_col,
                 BG_CARD_ALT,
-                "NAT 类型",
+                t!("NAT 类型", "NAT Type"),
                 nat_txt.to_string(),
                 nat_col,
             ))
@@ -1513,7 +1586,7 @@ impl AppView {
                 "@",
                 BLUE,
                 BLUE_BG,
-                "公网映射",
+                t!("公网映射", "Public Mapping"),
                 public_txt,
                 TEXT,
             ))
@@ -1521,11 +1594,11 @@ impl AppView {
                 "#",
                 ACCENT,
                 ACCENT_BG,
-                "节点 ID",
+                t!("节点 ID", "Node ID"),
                 node_txt,
                 TEXT_2,
             ))
-            .child(group_header("▾", "当前房间"));
+            .child(group_header("▾", t!("当前房间", "Current Room")));
 
         match &self.room {
             RoomStatus::None => {
@@ -1535,7 +1608,7 @@ impl AppView {
                         .py(px(6.))
                         .text_size(px(11.5))
                         .text_color(rgb(TEXT_3))
-                        .child("尚未加入房间"),
+                        .child(t!("尚未加入房间", "Not in a room yet")),
                 );
             }
             RoomStatus::Joining { room, create } => {
@@ -1543,7 +1616,7 @@ impl AppView {
                     "#",
                     BLUE,
                     BLUE_BG,
-                    "房间码",
+                    t!("房间码", "Room Code"),
                     room.clone(),
                     ACCENT,
                 ));
@@ -1551,8 +1624,12 @@ impl AppView {
                     "…",
                     BLUE,
                     BLUE_BG,
-                    "状态",
-                    if *create { "正在创建房间".into() } else { "正在加入房间".into() },
+                    t!("状态", "Status"),
+                    if *create {
+                        t!("正在创建房间", "Creating room").into()
+                    } else {
+                        t!("正在加入房间", "Joining room").into()
+                    },
                     BLUE,
                 ));
             }
@@ -1561,7 +1638,7 @@ impl AppView {
                     "#",
                     ACCENT,
                     ACCENT_BG,
-                    "房间码",
+                    t!("房间码", "Room Code"),
                     room.clone(),
                     ACCENT,
                 ));
@@ -1569,39 +1646,43 @@ impl AppView {
                     "…",
                     ACCENT,
                     ACCENT_BG,
-                    "状态",
-                    "等待对端加入".into(),
+                    t!("状态", "Status"),
+                    t!("等待对端加入", "Waiting for peer").into(),
                     ACCENT,
                 ));
             }
             RoomStatus::Paired { room, role, peer } => {
                 let (path_txt, path_col) = match self.path_mode() {
-                    Some(PathMode::Direct) => ("P2P 直连", GREEN),
-                    Some(PathMode::Relay) => ("TURN 中继", AMBER),
+                    Some(PathMode::Direct) => (t!("P2P 直连", "P2P Direct"), GREEN),
+                    Some(PathMode::Relay) => (t!("TURN 中继", "TURN Relay"), AMBER),
                     None => (self.phase_short().0, BLUE),
                 };
                 side = side
-                    .child(info_row("#", ACCENT, ACCENT_BG, "房间码", room.clone(), ACCENT))
+                    .child(info_row("#", ACCENT, ACCENT_BG, t!("房间码", "Room Code"), room.clone(), ACCENT))
                     .child(info_row(
                         "◉",
                         BLUE,
                         BLUE_BG,
-                        if *role == RoomRole::Host { "对端 (访客)" } else { "对端 (房主)" },
-                        format!("{} · {}", peer.name, peer.nat.label_zh()),
+                        if *role == RoomRole::Host {
+                            t!("对端 (访客)", "Peer (Guest)")
+                        } else {
+                            t!("对端 (房主)", "Peer (Host)")
+                        },
+                        format!("{} · {}", peer.name, i18n::nat_label(peer.nat)),
                         TEXT,
                     ))
                     .child(info_row(
                         "⇄",
                         path_col,
                         BG_CARD_ALT,
-                        "传输路径",
+                        t!("传输路径", "Transfer Path"),
                         path_txt.to_string(),
                         path_col,
                     ));
             }
         }
 
-        side = side.child(group_header("▾", "接收设置")).child(
+        side = side.child(group_header("▾", t!("接收设置", "Receive Settings"))).child(
             div()
                 .flex()
                 .items_center()
@@ -1620,7 +1701,7 @@ impl AppView {
                             div()
                                 .text_size(px(11.5))
                                 .text_color(rgb(TEXT_2))
-                                .child("保存目录"),
+                                .child(t!("保存目录", "Save Folder")),
                         )
                         .child(
                             div()
@@ -1646,7 +1727,7 @@ impl AppView {
                         .text_color(rgb(ACCENT))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(ACCENT_BG)))
-                        .child("更改")
+                        .child(t!("更改", "Change"))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_download_dir(cx))),
                 ),
         );
@@ -1665,10 +1746,10 @@ impl AppView {
 
     fn render_nat_legend(&self, current: Option<NatType>) -> Div {
         let rows: [(NatType, &'static str); 4] = [
-            (NatType::FullCone, "全兼容，含对称型"),
-            (NatType::RestrictedCone, "遇对称型走 TURN"),
-            (NatType::PortRestrictedCone, "遇对称型走 TURN"),
-            (NatType::Symmetric, "仅全锥型可直连"),
+            (NatType::FullCone, t!("全兼容，含对称型", "works with any peer, including symmetric")),
+            (NatType::RestrictedCone, t!("遇对称型走 TURN", "TURN relay with symmetric peers")),
+            (NatType::PortRestrictedCone, t!("遇对称型走 TURN", "TURN relay with symmetric peers")),
+            (NatType::Symmetric, t!("仅全锥型可直连", "direct only with full-cone peers")),
         ];
         let mut legend = div()
             .mx(px(12.))
@@ -1692,9 +1773,9 @@ impl AppView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_2))
-                            .child("NAT 适配策略"),
+                            .child(t!("NAT 适配策略", "NAT Strategy")),
                     )
-                    .child(pill("TURN 兜底", AMBER_TEXT, AMBER_BG)),
+                    .child(pill(t!("TURN 兜底", "TURN Fallback"), AMBER_TEXT, AMBER_BG)),
             );
         for (nat, policy) in rows {
             let active = current == Some(nat);
@@ -1712,7 +1793,7 @@ impl AppView {
                         .flex_none()
                         .text_size(px(11.5))
                         .text_color(rgb(if active { TEXT } else { TEXT_2 }))
-                        .child(nat.label_zh()),
+                        .child(i18n::nat_label(nat)),
                 )
                 .child(
                     div()
@@ -1823,7 +1904,7 @@ impl AppView {
                         .text_color(rgb(0xFCA5A5))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(0x3A1B1E)))
-                        .child("关闭")
+                        .child(t!("关闭", "Dismiss"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.error_banner = None;
                             cx.notify();
@@ -1842,19 +1923,31 @@ impl AppView {
         let reason = self.relay_reason.unwrap_or(RelayReason::PeerFallback);
         let (title, detail, badge) = match &self.phase {
             ConnectionPhase::RelayRequested { .. } => (
-                "正在启用 TURN 中继兜底",
-                format!("{}。已向信令服务器申请中继会话，连接建立后文件流量将经中继转发。", reason.label_zh()),
-                "TURN · 申请中",
+                t!("正在启用 TURN 中继兜底", "Enabling TURN relay fallback"),
+                tf!(
+                    "{}。已向信令服务器申请中继会话，连接建立后文件流量将经中继转发。",
+                    "{}. A relay session has been requested from the signaling server; file traffic will be relayed once connected.",
+                    reason.label()
+                ),
+                t!("TURN · 申请中", "TURN · Requesting"),
             ),
             ConnectionPhase::RelayConnecting { relay_addr, .. } => (
-                "正在启用 TURN 中继兜底",
-                format!("{}。正在绑定中继服务器 {relay_addr}，稍候即可开始传输。", reason.label_zh()),
-                "TURN · 绑定中",
+                t!("正在启用 TURN 中继兜底", "Enabling TURN relay fallback"),
+                tf!(
+                    "{}。正在绑定中继服务器 {relay_addr}，稍候即可开始传输。",
+                    "{}. Binding to relay server {relay_addr}; transfer will start shortly.",
+                    reason.label()
+                ),
+                t!("TURN · 绑定中", "TURN · Binding"),
             ),
             ConnectionPhase::RelayConnected { relay_addr, .. } => (
-                "已启用 TURN 中继兜底",
-                format!("{}。本次传输不经过 P2P 直连，文件流量经中继服务器 {relay_addr} 转发。", reason.label_zh()),
-                "TURN 中继",
+                t!("已启用 TURN 中继兜底", "TURN relay fallback enabled"),
+                tf!(
+                    "{}。本次传输不经过 P2P 直连，文件流量经中继服务器 {relay_addr} 转发。",
+                    "{}. This transfer does not use P2P direct; file traffic is relayed via {relay_addr}.",
+                    reason.label()
+                ),
+                t!("TURN 中继", "TURN Relay"),
             ),
             _ => return None,
         };
@@ -1899,45 +1992,92 @@ impl AppView {
     fn render_stat_cards(&self) -> Div {
         // --- connection card
         let (conn_value, conn_sub, conn_col) = if !self.signaling_connected() {
-            ("未连接", "信令服务器不可用，请点击右上角重新连接".to_string(), TEXT_2)
+            (
+                t!("未连接", "Disconnected"),
+                t!(
+                    "信令服务器不可用，请点击右上角重新连接",
+                    "Signaling server unavailable; click Reconnect in the top-right corner"
+                )
+                .to_string(),
+                TEXT_2,
+            )
         } else {
             match &self.phase {
                 ConnectionPhase::DirectConnected { .. } | ConnectionPhase::RelayConnected { .. } => {
                     let path = self.phase_short();
-                    let peer_name = self.peer().map(|p| p.name.clone()).unwrap_or_else(|| "对端".into());
+                    let peer_name = self.peer().map(|p| p.name.clone()).unwrap_or_else(|| t!("对端", "Peer").into());
                     let sub = match self.path_mode() {
-                        Some(PathMode::Relay) => format!("房间 {} · 已通过 TURN 中继连接 {}", self.room_code().unwrap_or_default(), peer_name),
-                        _ => format!("房间 {} · 已与 {} 建立直连", self.room_code().unwrap_or_default(), peer_name),
+                        Some(PathMode::Relay) => tf!(
+                            "房间 {} · 已通过 TURN 中继连接 {}",
+                            "Room {} · connected via TURN relay to {}",
+                            self.room_code().unwrap_or_default(),
+                            peer_name
+                        ),
+                        _ => tf!(
+                            "房间 {} · 已与 {} 建立直连",
+                            "Room {} · direct connection to {}",
+                            self.room_code().unwrap_or_default(),
+                            peer_name
+                        ),
                     };
-                    ("已连接", sub, path.1)
+                    (t!("已连接", "Connected"), sub, path.1)
                 }
                 ConnectionPhase::Punching => (
-                    "打洞中",
-                    format!("正在与 {} 并发探测 {} 个候选地址", self.peer().map(|p| p.name.clone()).unwrap_or_else(|| "对端".into()), if self.is_relay_active() { 0 } else { 1 }),
+                    t!("打洞中", "Punching"),
+                    tf!(
+                        "正在与 {} 并发探测 {} 个候选地址",
+                        "Probing with {} ({} candidate address(es))",
+                        self.peer().map(|p| p.name.clone()).unwrap_or_else(|| t!("对端", "Peer").into()),
+                        if self.is_relay_active() { 0 } else { 1 }
+                    ),
                     BLUE,
                 ),
                 ConnectionPhase::RelayRequested { .. } | ConnectionPhase::RelayConnecting { .. } => (
-                    "连接中",
-                    "UDP 打洞未成功，正在协商 TURN 中继链路".to_string(),
+                    t!("连接中", "Connecting"),
+                    t!(
+                        "UDP 打洞未成功，正在协商 TURN 中继链路",
+                        "UDP punching failed; negotiating a TURN relay path"
+                    )
+                    .to_string(),
                     AMBER,
                 ),
                 ConnectionPhase::ExchangingCandidates => (
-                    "连接中",
-                    "已匹配对端，正在交换候选地址与 NAT 信息".to_string(),
+                    t!("连接中", "Connecting"),
+                    t!(
+                        "已匹配对端，正在交换候选地址与 NAT 信息",
+                        "Peer matched; exchanging candidate addresses and NAT info"
+                    )
+                    .to_string(),
                     BLUE,
                 ),
                 ConnectionPhase::WaitingForPeer { .. } => (
-                    "等待对端",
-                    format!("房间 {} 已就绪，等待对端输入房间码加入", self.room_code().unwrap_or_default()),
+                    t!("等待对端", "Waiting for peer"),
+                    tf!(
+                        "房间 {} 已就绪，等待对端输入房间码加入",
+                        "Room {} is ready; waiting for the peer to enter the room code",
+                        self.room_code().unwrap_or_default()
+                    ),
                     ACCENT,
                 ),
                 ConnectionPhase::Idle => match &self.room {
                     RoomStatus::Joining { create, .. } => (
-                        "加入中",
-                        if *create { "正在创建房间...".into() } else { "正在加入房间...".into() },
+                        t!("加入中", "Joining"),
+                        if *create {
+                            t!("正在创建房间...", "Creating room...").into()
+                        } else {
+                            t!("正在加入房间...", "Joining room...").into()
+                        },
                         BLUE,
                     ),
-                    _ => ("就绪", "信令已连接，可发送文件或输入房间码加入".to_string(), TEXT_2),
+                    _ => (
+                        t!("就绪", "Ready"),
+                        t!(
+                            "信令已连接，可发送文件或输入房间码加入",
+                            "Signaling connected; send files or enter a room code to join"
+                        )
+                        .to_string(),
+                        TEXT_2,
+                    ),
                 },
             }
         };
@@ -1945,13 +2085,22 @@ impl AppView {
         // --- NAT card
         let (nat_value, nat_sub, nat_col) = match &self.nat_report {
             Some(r) => (
-                r.nat.label_zh().to_string(),
-                format!("{} · {} · {} ms", r.mapping.label_zh(), r.filtering.label_zh(), r.elapsed_ms),
+                i18n::nat_label(r.nat).to_string(),
+                format!(
+                    "{} · {} · {} ms",
+                    i18n::mapping_label(r.mapping),
+                    i18n::filtering_label(r.filtering),
+                    r.elapsed_ms
+                ),
                 nat_color(r.nat),
             ),
             None => (
-                "探测中".to_string(),
-                "正在通过 STUN 式探测识别映射与过滤行为...".to_string(),
+                t!("探测中", "Detecting").to_string(),
+                t!(
+                    "正在通过 STUN 式探测识别映射与过滤行为...",
+                    "Detecting mapping and filtering behavior with STUN-style probes..."
+                )
+                .to_string(),
                 TEXT_3,
             ),
         };
@@ -1959,9 +2108,10 @@ impl AppView {
         // --- path card
         let (path_value, path_sub, path_col, relay_active) = match &self.phase {
             ConnectionPhase::DirectConnected { peer_addr, rtt_ms, .. } => (
-                "P2P 直连".to_string(),
-                format!(
+                t!("P2P 直连", "P2P Direct").to_string(),
+                tf!(
                     "对端 {}{}",
+                    "Peer {}{}",
                     peer_addr,
                     rtt_ms.map(|r| format!(" · RTT {r} ms")).unwrap_or_default()
                 ),
@@ -1969,20 +2119,28 @@ impl AppView {
                 false,
             ),
             ConnectionPhase::RelayConnected { relay_addr, reason, .. } => (
-                "TURN 中继".to_string(),
-                format!("经 {relay_addr} 转发 · {}", reason.short_zh()),
+                t!("TURN 中继", "TURN Relay").to_string(),
+                tf!(
+                    "经 {relay_addr} 转发 · {}",
+                    "Relayed via {relay_addr} · {}",
+                    reason.short()
+                ),
                 AMBER,
                 true,
             ),
             ConnectionPhase::RelayRequested { reason } | ConnectionPhase::RelayConnecting { reason, .. } => (
-                "TURN 协商中".to_string(),
-                format!("打洞未成功，{}，等待中继就绪", reason.short_zh()),
+                t!("TURN 协商中", "TURN Negotiating").to_string(),
+                tf!(
+                    "打洞未成功，{}，等待中继就绪",
+                    "Punching failed; {}; waiting for the relay",
+                    reason.short()
+                ),
                 AMBER,
                 true,
             ),
             _ => (
                 "—".to_string(),
-                "尚未建立数据通道".to_string(),
+                t!("尚未建立数据通道", "Data channel not established yet").to_string(),
                 TEXT_3,
                 false,
             ),
@@ -1992,11 +2150,11 @@ impl AppView {
             "⇄",
             ACCENT,
             ACCENT_BG,
-            "连接状态",
+            t!("连接状态", "Connection"),
             conn_value.into(),
             TEXT,
             conn_sub,
-            if conn_value == "已连接" && conn_col == AMBER { AMBER } else { TEXT_3 },
+            if conn_value == t!("已连接", "Connected") && conn_col == AMBER { AMBER } else { TEXT_3 },
             BG_CARD,
             BORDER,
         );
@@ -2004,7 +2162,7 @@ impl AppView {
             "N",
             nat_col,
             BG_CARD_ALT,
-            "NAT 类型",
+            t!("NAT 类型", "NAT Type"),
             nat_value,
             nat_col,
             nat_sub,
@@ -2016,7 +2174,7 @@ impl AppView {
             "⇄",
             if relay_active { AMBER } else { GREEN },
             if relay_active { AMBER_BG } else { GREEN_BG },
-            "传输路径",
+            t!("传输路径", "Transfer Path"),
             path_value,
             path_col,
             path_sub,
@@ -2060,9 +2218,9 @@ impl AppView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if can_host { TEXT } else { TEXT_3 }))
                             .child(if in_paired {
-                                "发送文件 · 当前房间"
+                                t!("发送文件 · 当前房间", "Send Files · Current Room")
                             } else {
-                                "发送文件 · 创建房间"
+                                t!("发送文件 · 创建房间", "Send Files · Create Room")
                             }),
                     )
                     .child(
@@ -2070,9 +2228,15 @@ impl AppView {
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_3))
                             .child(if in_paired {
-                                "选择本地文件（可多选），通过当前房间直接发送；双方可轮流发送"
+                                t!(
+                                    "选择本地文件（可多选），通过当前房间直接发送；双方可轮流发送",
+                                    "Pick local files (multiple allowed) and send them over the current room; both sides can take turns"
+                                )
                             } else {
-                                "选择本地文件（可多选），生成 6 位房间码并等待对端加入"
+                                t!(
+                                    "选择本地文件（可多选），生成 6 位房间码并等待对端加入",
+                                    "Pick local files (multiple allowed), get a 6-character room code, and wait for the peer to join"
+                                )
                             }),
                     ),
             )
@@ -2084,7 +2248,7 @@ impl AppView {
                     .gap(px(4.))
                     .text_size(px(11.5))
                     .text_color(rgb(if can_host { ACCENT } else { TEXT_3 }))
-                    .child("选择文件")
+                    .child(t!("选择文件", "Choose Files"))
                     .child("→"),
             );
         if can_host {
@@ -2116,13 +2280,16 @@ impl AppView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if can_join { TEXT } else { TEXT_3 }))
-                            .child("接收文件 · 加入房间"),
+                            .child(t!("接收文件 · 加入房间", "Receive Files · Join Room")),
                     )
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_3))
-                            .child("输入对端分享的房间码，自动协商路径并接收文件"),
+                            .child(t!(
+                                "输入对端分享的房间码，自动协商路径并接收文件",
+                                "Enter the room code shared by the peer; the path is negotiated automatically and files are received"
+                            )),
                     ),
             )
             .child(
@@ -2133,7 +2300,7 @@ impl AppView {
                     .gap(px(4.))
                     .text_size(px(11.5))
                     .text_color(rgb(if can_join { BLUE } else { TEXT_3 }))
-                    .child("输入房间码")
+                    .child(t!("输入房间码", "Enter Room Code"))
                     .child("→"),
             );
         if can_join {
@@ -2161,18 +2328,27 @@ impl AppView {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child("快速开始"),
+                            .child(t!("快速开始", "Quick Start")),
                     )
                     .child(
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(TEXT_3))
                             .child(if in_paired {
-                                "当前房间已连接，可继续发送文件，双方可互换收发"
+                                t!(
+                                    "当前房间已连接，可继续发送文件，双方可互换收发",
+                                    "Current room is connected; keep sending files — either side can send or receive"
+                                )
                             } else if self.room_code().is_some() {
-                                "当前已有房间，离开后可再次使用"
+                                t!(
+                                    "当前已有房间，离开后可再次使用",
+                                    "A room is already active; leave it to start again"
+                                )
                             } else {
-                                "任选一种方式开始端到端传输"
+                                t!(
+                                    "任选一种方式开始端到端传输",
+                                    "Choose either way to start an end-to-end transfer"
+                                )
                             }),
                     ),
             )
@@ -2185,9 +2361,9 @@ impl AppView {
         let state_badge = match &self.transfer {
             Some(t) => {
                 let (fg, bg) = transfer_state_colors(t.state);
-                pill(t.state.label_zh(), fg, bg)
+                pill(t.state.label(), fg, bg)
             }
-            None => pill("空闲", TEXT_3, BG_CARD_ALT),
+            None => pill(t!("空闲", "Idle"), TEXT_3, BG_CARD_ALT),
         };
         c = c.child(
             div()
@@ -2203,7 +2379,7 @@ impl AppView {
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT))
-                        .child("文件传输"),
+                        .child(t!("文件传输", "File Transfer")),
                 )
                 .child(state_badge),
         );
@@ -2225,13 +2401,16 @@ impl AppView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT_2))
-                            .child("还没有传输任务"),
+                            .child(t!("还没有传输任务", "No transfer task yet")),
                     )
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_3))
-                            .child("① 发送方选择文件创建房间  →  ② 接收方输入房间码  →  ③ 自动打洞并传输"),
+                            .child(t!(
+                                "① 发送方选择文件创建房间  →  ② 接收方输入房间码  →  ③ 自动打洞并传输",
+                                "① Sender picks files to create a room  →  ② Receiver enters the room code  →  ③ Automatic hole punching and transfer"
+                            )),
                     ),
             );
         };
@@ -2245,16 +2424,21 @@ impl AppView {
         };
         let path_str = t
             .path
-            .map(|p| p.label_zh())
-            .unwrap_or("尚未连接");
+            .map(|p| p.label())
+            .unwrap_or(t!("尚未连接", "Not connected"));
         let batch_note = if t.batch_total > 1 {
-            format!(" · 第 {}/{} 个文件", t.batch_index, t.batch_total)
+            tf!(
+                " · 第 {}/{} 个文件",
+                " · file {}/{}",
+                t.batch_index,
+                t.batch_total
+            )
         } else {
             String::new()
         };
         let subtitle = format!(
             "{} · {} · {}{}",
-            t.direction.label_zh(),
+            t.direction.label(),
             format_bytes(t.total_bytes),
             path_str,
             batch_note
@@ -2279,25 +2463,29 @@ impl AppView {
         let right_stats = if matches!(t.state, TransferState::Sending | TransferState::Receiving) {
             let speed = format!("{} /s", format_bytes(t.speed_bps.max(0.0) as u64));
             match t.eta_secs {
-                Some(secs) => format!("{speed} · 剩余 {}", format_eta(secs)),
+                Some(secs) => tf!("{speed} · 剩余 {}", "{speed} · ETA {}", format_eta(secs)),
                 None => speed,
             }
         } else {
             match t.state {
-                TransferState::Preparing => "正在计算 BLAKE3 校验和".to_string(),
-                TransferState::WaitingForPeer => "等待对端与可用路径".to_string(),
+                TransferState::Preparing => {
+                    t!("正在计算 BLAKE3 校验和", "Computing BLAKE3 checksum").to_string()
+                }
+                TransferState::WaitingForPeer => {
+                    t!("等待对端与可用路径", "Waiting for peer and a usable path").to_string()
+                }
                 TransferState::WaitingAccept => {
                     if t.direction == Direction::Send {
-                        "等待对方确认接收".to_string()
+                        t!("等待对方确认接收", "Waiting for the peer to accept").to_string()
                     } else {
-                        "请选择接受或拒绝".to_string()
+                        t!("请选择接受或拒绝", "Please accept or reject").to_string()
                     }
                 }
-                TransferState::Verifying => "正在校验 BLAKE3".to_string(),
-                TransferState::Completed => "传输完成".to_string(),
-                TransferState::Rejected => "对方未接收".to_string(),
-                TransferState::Failed => "传输失败".to_string(),
-                TransferState::Canceled => "已取消".to_string(),
+                TransferState::Verifying => t!("正在校验 BLAKE3", "Verifying BLAKE3").to_string(),
+                TransferState::Completed => t!("传输完成", "Completed").to_string(),
+                TransferState::Rejected => t!("对方未接收", "Rejected by peer").to_string(),
+                TransferState::Failed => t!("传输失败", "Transfer failed").to_string(),
+                TransferState::Canceled => t!("已取消", "Canceled").to_string(),
                 _ => String::new(),
             }
         };
@@ -2358,7 +2546,7 @@ impl AppView {
                                 div()
                                     .text_size(px(10.5))
                                     .text_color(rgb(state_fg))
-                                    .child(t.state.label_zh()),
+                                    .child(t.state.label()),
                             ),
                     ),
             )
@@ -2424,7 +2612,7 @@ impl AppView {
                     .font_weight(FontWeight::SEMIBOLD)
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(0x5EEAD4)))
-                    .child("接受并接收")
+                    .child(t!("接受并接收", "Accept & Receive"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.error_banner = None;
                         this.send(Command::AcceptOffer { transfer_id: tid });
@@ -2446,7 +2634,7 @@ impl AppView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(0x15403D)))
-                        .child("全部接受")
+                        .child(t!("全部接受", "Accept All"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.error_banner = None;
                             this.send(Command::AcceptRest);
@@ -2467,7 +2655,7 @@ impl AppView {
                     .text_size(px(12.))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(RED_BG)).text_color(rgb(RED)).border_color(rgb(RED_BORDER)))
-                    .child("拒绝")
+                    .child(t!("拒绝", "Reject"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.send(Command::RejectOffer { transfer_id: tid });
                         cx.notify();
@@ -2489,7 +2677,11 @@ impl AppView {
                         .text_size(px(12.))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(RED_BG)).text_color(rgb(RED)).border_color(rgb(RED_BORDER)))
-                        .child(if t.direction == Direction::Send { "取消发送" } else { "取消传输" })
+                        .child(if t.direction == Direction::Send {
+                            t!("取消发送", "Cancel Send")
+                        } else {
+                            t!("取消传输", "Cancel Transfer")
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.send(Command::CancelTransfer);
                             cx.notify();
@@ -2512,15 +2704,15 @@ impl AppView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(0x15403D)))
-                        .child("继续发送文件")
+                        .child(t!("继续发送文件", "Send More Files"))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_and_host(cx))),
                 ),
             );
         }
         let save_label = if t.state == TransferState::Completed {
-            "已保存至"
+            t!("已保存至", "Saved to")
         } else {
-            "保存位置"
+            t!("保存位置", "Save location")
         };
         match (actions, &t.saved_to) {
             // Completed / terminal with a saved file: message on its own line, then
@@ -2603,10 +2795,10 @@ impl AppView {
 
     fn render_room_card(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let (badge_text, badge_fg, badge_bg) = match &self.room {
-            RoomStatus::None => ("空闲", TEXT_2, BG_CARD_ALT),
-            RoomStatus::Joining { .. } => ("连接中", BLUE, BLUE_BG),
-            RoomStatus::Waiting { .. } => ("等待对端", ACCENT, ACCENT_BG),
-            RoomStatus::Paired { .. } => ("已配对", GREEN, GREEN_BG),
+            RoomStatus::None => (t!("空闲", "Idle"), TEXT_2, BG_CARD_ALT),
+            RoomStatus::Joining { .. } => (t!("连接中", "Connecting"), BLUE, BLUE_BG),
+            RoomStatus::Waiting { .. } => (t!("等待对端", "Waiting for peer"), ACCENT, ACCENT_BG),
+            RoomStatus::Paired { .. } => (t!("已配对", "Paired"), GREEN, GREEN_BG),
         };
         let mut c = card().flex_none().child(
             div()
@@ -2622,7 +2814,7 @@ impl AppView {
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT))
-                        .child("房间与对端"),
+                        .child(t!("房间与对端", "Room & Peer")),
                 )
                 .child(pill(badge_text, badge_fg, badge_bg)),
         );
@@ -2638,7 +2830,10 @@ impl AppView {
                             .pb(px(6.))
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_2))
-                            .child("输入房间码，加入对端创建的房间"),
+                            .child(t!(
+                                "输入房间码，加入对端创建的房间",
+                                "Enter the room code to join a room created by the peer"
+                            )),
                     )
                     .child(
                         div()
@@ -2728,7 +2923,7 @@ impl AppView {
                                     .text_color(rgb(if can_join { 0x05201D } else { 0x4B7B76 }))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("加入房间");
+                                    .child(t!("加入房间", "Join Room"));
                                 if can_join {
                                     btn = btn
                                         .cursor_pointer()
@@ -2751,9 +2946,27 @@ impl AppView {
                             .flex()
                             .flex_col()
                             .gap(px(4.))
-                            .child(hint_line("1", "发送方选择文件创建房间，把房间码告诉对端"))
-                            .child(hint_line("2", "接收方输入房间码并点击「加入房间」"))
-                            .child(hint_line("3", "自动交换候选地址，优先直连，必要时启用 TURN 中继")),
+                            .child(hint_line(
+                                "1",
+                                t!(
+                                    "发送方选择文件创建房间，把房间码告诉对端",
+                                    "The sender picks files to create a room and shares the room code with the peer"
+                                ),
+                            ))
+                            .child(hint_line(
+                                "2",
+                                t!(
+                                    "接收方输入房间码并点击「加入房间」",
+                                    "The receiver enters the room code and clicks “Join Room”"
+                                ),
+                            ))
+                            .child(hint_line(
+                                "3",
+                                t!(
+                                    "自动交换候选地址，优先直连，必要时启用 TURN 中继",
+                                    "Candidates are exchanged automatically: direct connection first, TURN relay when needed"
+                                ),
+                            )),
                     );
             }
             RoomStatus::Joining { room, create } => {
@@ -2764,7 +2977,11 @@ impl AppView {
                             .pb(px(6.))
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_2))
-                            .child(if *create { "正在创建房间..." } else { "正在加入房间..." }),
+                            .child(if *create {
+                                t!("正在创建房间...", "Creating room...")
+                            } else {
+                                t!("正在加入房间...", "Joining room...")
+                            }),
                     )
                     .child(code_boxes(room, true));
             }
@@ -2781,7 +2998,7 @@ impl AppView {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(TEXT_2))
-                                    .child("房间码 · 分享给对端节点"),
+                                    .child(t!("房间码 · 分享给对端节点", "Room Code · Share with the peer")),
                             )
                             .child(
                                 div()
@@ -2796,11 +3013,15 @@ impl AppView {
                                     .text_color(rgb(ACCENT_SOFT))
                                     .cursor_pointer()
                                     .hover(|s| s.bg(rgb(0x15403D)))
-                                    .child("复制房间码")
+                                    .child(t!("复制房间码", "Copy Room Code"))
                                     .on_click(cx.listener({
                                         let code = room.clone();
                                         move |this, _, _, cx| {
-                                            this.copy_text(code.clone(), "房间码已复制", cx);
+                                            this.copy_text(
+                                                code.clone(),
+                                                t!("房间码已复制", "Room code copied"),
+                                                cx,
+                                            );
                                         }
                                     })),
                             ),
@@ -2819,14 +3040,17 @@ impl AppView {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(TEXT_2))
-                                    .child("等待对端输入房间码加入..."),
+                                    .child(t!(
+                                        "等待对端输入房间码加入...",
+                                        "Waiting for the peer to enter the room code..."
+                                    )),
                             ),
                     );
             }
             RoomStatus::Paired { room, role, peer } => {
                 let (path_txt, path_fg, path_bg) = match self.path_mode() {
-                    Some(PathMode::Direct) => ("P2P 直连", GREEN, GREEN_BG),
-                    Some(PathMode::Relay) => ("TURN 中继", AMBER_TEXT, AMBER_BG),
+                    Some(PathMode::Direct) => (t!("P2P 直连", "P2P Direct"), GREEN, GREEN_BG),
+                    Some(PathMode::Relay) => (t!("TURN 中继", "TURN Relay"), AMBER_TEXT, AMBER_BG),
                     None => {
                         let (txt, col) = self.phase_short();
                         (txt, col, BG_CARD_ALT)
@@ -2838,7 +3062,7 @@ impl AppView {
                     .chars()
                     .next()
                     .map(|ch| ch.to_string())
-                    .unwrap_or_else(|| "对".to_string());
+                    .unwrap_or_else(|| t!("对", "P").to_string());
                 let code_row = div()
                     .flex()
                     .items_center()
@@ -2854,7 +3078,7 @@ impl AppView {
                                 div()
                                     .text_size(px(11.5))
                                     .text_color(rgb(TEXT_3))
-                                    .child("房间码"),
+                                    .child(t!("房间码", "Room Code")),
                             )
                             .child(
                                 div()
@@ -2865,7 +3089,11 @@ impl AppView {
                                     .child(room.clone()),
                             )
                             .child(pill(
-                                if *role == RoomRole::Host { "房主" } else { "访客" },
+                                if *role == RoomRole::Host {
+                                    t!("房主", "Host")
+                                } else {
+                                    t!("访客", "Guest")
+                                },
                                 ACCENT_SOFT,
                                 ACCENT_BG,
                             )),
@@ -2883,11 +3111,15 @@ impl AppView {
                             .text_color(rgb(TEXT_2))
                             .cursor_pointer()
                             .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(ACCENT_SOFT)))
-                            .child("复制")
+                            .child(t!("复制", "Copy"))
                             .on_click(cx.listener({
                                 let code = room.clone();
                                 move |this, _, _, cx| {
-                                    this.copy_text(code.clone(), "房间码已复制", cx);
+                                    this.copy_text(
+                                        code.clone(),
+                                        t!("房间码已复制", "Room code copied"),
+                                        cx,
+                                    );
                                 }
                             })),
                     );
@@ -2947,7 +3179,7 @@ impl AppView {
                                                 .truncate()
                                                 .child(format!(
                                                     "{} · {}",
-                                                    peer.nat.label_zh(),
+                                                    i18n::nat_label(peer.nat),
                                                     peer.nat.label_en()
                                                 )),
                                         ),
@@ -2960,15 +3192,15 @@ impl AppView {
                                 .flex_col()
                                 .gap(px(1.))
                                 .child(key_value_row(
-                                    "对端映射",
+                                    t!("对端映射", "Peer Mapping"),
                                     peer.public_addr
                                         .map(|a| a.to_string())
-                                        .unwrap_or_else(|| "未知".into()),
+                                        .unwrap_or_else(|| t!("未知", "Unknown").into()),
                                     TEXT_2,
                                     true,
                                 ))
                                 .child(key_value_row(
-                                    "本端映射",
+                                    t!("本端映射", "Local Mapping"),
                                     self.nat_report
                                         .as_ref()
                                         .map(|r| r.public_addr.to_string())
@@ -2977,7 +3209,7 @@ impl AppView {
                                     true,
                                 ))
                                 .child(key_value_row(
-                                    "连接阶段",
+                                    t!("连接阶段", "Connection Phase"),
                                     phase_txt.to_string(),
                                     phase_col,
                                     false,
@@ -3014,7 +3246,7 @@ impl AppView {
                             div()
                                 .text_size(px(10.5))
                                 .text_color(rgb(TEXT_3))
-                                .child("接收文件保存目录"),
+                                .child(t!("接收文件保存目录", "Download Directory")),
                         )
                         .child(
                             div()
@@ -3035,7 +3267,7 @@ impl AppView {
                         .text_color(rgb(ACCENT))
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(ACCENT_BG)))
-                        .child("更改")
+                        .child(t!("更改", "Change"))
                         .on_click(cx.listener(|this, _, _, cx| this.pick_download_dir(cx))),
                 ),
         );
@@ -3062,7 +3294,7 @@ impl AppView {
                             .text_color(rgb(RED))
                             .border_color(rgb(RED_BORDER))
                     })
-                    .child("离开房间")
+                    .child(t!("离开房间", "Leave Room"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.send(Command::Leave);
                         cx.notify();
@@ -3087,9 +3319,13 @@ impl AppView {
                         .text_size(px(14.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgb(TEXT))
-                        .child("活动日志"),
+                        .child(t!("活动日志", "Activity Log")),
                 )
-                .child(pill(format!("{} 条", self.logs.len()), TEXT_2, BG_CARD_ALT)),
+                .child(pill(
+                    tf!("{} 条", "{} entries", self.logs.len()),
+                    TEXT_2,
+                    BG_CARD_ALT,
+                )),
         );
         let mut list = div()
             .id("activity-log")
@@ -3106,7 +3342,10 @@ impl AppView {
                     .py(px(14.))
                     .text_size(px(11.5))
                     .text_color(rgb(TEXT_3))
-                    .child("暂无日志 · 节点连接、NAT 探测与打洞过程会记录在这里"),
+                    .child(t!(
+                        "暂无日志 · 节点连接、NAT 探测与打洞过程会记录在这里",
+                        "No logs yet · node connection, NAT detection, and hole punching will be recorded here"
+                    )),
             );
         } else {
             for entry in self.logs.iter().rev().take(60) {
@@ -3172,7 +3411,7 @@ impl AppView {
                             .text_size(px(14.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(TEXT))
-                            .child("传输记录"),
+                            .child(t!("传输记录", "Transfer History")),
                     )
                     .child(pill(format!("{}", self.history.len()), TEXT_2, BG_CARD_ALT)),
             );
@@ -3187,7 +3426,7 @@ impl AppView {
                     .text_color(rgb(TEXT_3))
                     .cursor_pointer()
                     .hover(|s| s.bg(rgb(BG_HOVER)).text_color(rgb(RED)))
-                    .child("清空记录")
+                    .child(t!("清空记录", "Clear History"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.history.clear();
                         cx.notify();
@@ -3204,7 +3443,10 @@ impl AppView {
                     .pb(px(15.))
                     .text_size(px(12.))
                     .text_color(rgb(TEXT_3))
-                    .child("暂无传输记录 · 完成、拒绝、取消或失败的传输会归档在这里"),
+                    .child(t!(
+                        "暂无传输记录 · 完成、拒绝、取消或失败的传输会归档在这里",
+                        "No transfer history yet · completed, rejected, canceled, or failed transfers will appear here"
+                    )),
             );
         }
         let mut row = div().flex().gap(px(10.)).px(px(14.)).pb(px(12.));
@@ -3220,14 +3462,14 @@ impl AppView {
             };
             let path_txt = rec
                 .path
-                .map(|p| p.label_zh())
+                .map(|p| p.label())
                 .unwrap_or("—");
             let sub = format!(
                 "{} · {} · {} · {}",
-                rec.direction.label_zh(),
+                rec.direction.label(),
                 format_bytes(rec.total_bytes),
                 path_txt,
-                rec.state.label_zh()
+                rec.state.label()
             );
             let state_fg = match rec.state {
                 TransferState::Completed => GREEN,
@@ -3235,10 +3477,10 @@ impl AppView {
                 TransferState::Rejected | TransferState::Canceled => TEXT_2,
                 _ => ACCENT,
             };
-            let mut state_pill = pill(rec.state.label_zh().to_string(), state_fg, BG_CARD);
+            let mut state_pill = pill(rec.state.label().to_string(), state_fg, BG_CARD);
             if rec.state != TransferState::Completed && rec.state != TransferState::Failed {
                 // keep neutral colors for non-decisive states
-                state_pill = pill(rec.state.label_zh().to_string(), TEXT_2, BG_CARD);
+                state_pill = pill(rec.state.label().to_string(), TEXT_2, BG_CARD);
             }
             row = row.child(
                 div()

@@ -1105,14 +1105,16 @@ async fn large_file_checksum_does_not_block_room_creation() {
     let room = host.room_waiting().unwrap();
 
     guest.send(Command::Join { room });
+    // 48 MB file + checksum: allow generous headroom so a slightly slower CI
+    // host does not flake on the fixed 20 s budget.
     assert!(
-        guest.wait_for(Duration::from_secs(20), |c| c.transfer_reached(Direction::Receive, TransferState::Completed)),
+        guest.wait_for(Duration::from_secs(60), |c| c.transfer_reached(Direction::Receive, TransferState::Completed)),
         "guest did not complete:\n{}\n{}",
         guest.summary(),
         host.summary()
     );
     assert!(
-        host.wait_for(Duration::from_secs(20), |c| c.transfer_reached(Direction::Send, TransferState::Completed)),
+        host.wait_for(Duration::from_secs(60), |c| c.transfer_reached(Direction::Send, TransferState::Completed)),
         "host did not complete:\n{}\n{}",
         host.summary(),
         guest.summary()

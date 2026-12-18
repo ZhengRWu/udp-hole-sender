@@ -106,6 +106,7 @@ jobs:
             kind="${kinds[$i]}"
             echo "===== Building $target ($kind) ====="
             cargo build --release -p punch-server --target "$target"
+            cargo build --release -p udp-punch-tui --target "$target"
             if [ "$kind" = "full" ]; then
               cargo build --release -p udp-punch-client --target "$target"
             fi
@@ -123,10 +124,11 @@ jobs:
             label="${os_tag}-${arch}"
             rm -rf staging && mkdir -p staging
             cp "target/$target/release/punchd" staging/
+            cp "target/$target/release/udp-punch-tui" staging/
             if [ "$kind" = "full" ]; then
               cp "target/$target/release/udp-punch" staging/
             fi
-            cp README.md staging/
+            cp README.md README.en.md staging/
             {
               echo '# udp-hole-sender'
               echo
@@ -134,6 +136,7 @@ jobs:
               echo
               echo '## Binaries'
               echo '- `punchd`   - headless signaling / NAT probe / TURN relay server'
+              echo '- `udp-punch-tui` - terminal (TUI) client'
               if [ "$kind" = "full" ]; then
                 echo '- `udp-punch` - GPUI desktop client'
               fi
@@ -156,6 +159,7 @@ jobs:
             $kind = $kinds[$i]
             Write-Host "===== Building $target ($kind) ====="
             cargo build --release -p punch-server --target $target
+            cargo build --release -p udp-punch-tui --target $target
             if ($kind -eq "full") {
               cargo build --release -p udp-punch-client --target $target
             }
@@ -172,11 +176,12 @@ jobs:
             if (Test-Path staging) { Remove-Item -Recurse -Force staging }
             New-Item -ItemType Directory -Force -Path staging | Out-Null
             Copy-Item "target/$target/release/punchd.exe" staging/
+            Copy-Item "target/$target/release/udp-punch-tui.exe" staging/
             if ($kind -eq "full") {
               Copy-Item "target/$target/release/udp-punch.exe" staging/
             }
-            Copy-Item README.md staging/
-            $lines = @('# udp-hole-sender','','P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).','','## Binaries','- punchd.exe  - headless signaling / NAT probe / TURN relay server')
+            Copy-Item README.md, README.en.md staging/
+            $lines = @('# udp-hole-sender','','P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).','','## Binaries','- punchd.exe  - headless signaling / NAT probe / TURN relay server','- udp-punch-tui.exe - terminal (TUI) client')
             if ($kind -eq "full") { $lines += '- udp-punch.exe - GPUI desktop client' }
             $lines += @('','See README.md for usage. Run `punchd --help` for options.')
             $lines | Set-Content staging/USAGE.txt

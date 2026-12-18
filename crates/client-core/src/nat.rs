@@ -74,7 +74,13 @@ pub async fn run_nat_probe(io: &mut UdpIo, cfg: &NatConfig) -> Result<NatReport,
     // 1. Basic reachability + primary mapping.
     let primary = probe_once(io, cfg.primary, ProbeMode::Direct, 4, Duration::from_millis(450))
         .await
-        .ok_or_else(|| "NAT 探测超时：无法从探测服务器获得响应".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::tr(
+                "NAT 探测超时：无法从探测服务器获得响应",
+                "NAT probe timed out: no response from the probe server",
+            )
+            .to_string()
+        })?;
 
     // 2. Filtering tests (must happen before talking to any alternate IP).
     let mut alt_ip_response = None;

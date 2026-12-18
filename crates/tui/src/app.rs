@@ -11,7 +11,7 @@ use punch_core::util::format_bytes;
 use punch_core::{
     Command, ConnectionPhase, CoreEvent, Direction, Engine, EngineConfig, LogLevel, PathMode,
     RelayReason, RoomRole, RoomStatus, SignalingState, TransferRecord, TransferSnapshot,
-    TransferState,
+    TransferState, i18n, t, tf,
 };
 use punch_proto::{NatReport, NatType, PeerInfo, normalize_room_code};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -119,7 +119,10 @@ impl TuiApp {
             modal: None,
             should_quit: false,
         };
-        app.push_log(LogLevel::Info, format!("启动客户端：{}", app.name));
+        app.push_log(
+            LogLevel::Info,
+            tf!("启动客户端：{}", "Client started: {}", app.name),
+        );
         app.spawn_engine();
         app
     }
@@ -193,7 +196,13 @@ impl TuiApp {
                             if let Some(code) = normalize_room_code(&room) {
                                 self.send(Command::Join { room: code });
                             } else {
-                                self.push_log(LogLevel::Error, format!("自动加入的房间码无效：{room}"));
+                                self.push_log(
+                                    LogLevel::Error,
+                                    tf!(
+                                        "自动加入的房间码无效：{room}",
+                                        "Invalid auto-join room code: {room}"
+                                    ),
+                                );
                             }
                         }
                     }
@@ -291,7 +300,7 @@ impl TuiApp {
     pub fn peer_name(&self) -> String {
         self.peer()
             .map(|p| p.name.clone())
-            .unwrap_or_else(|| "对端".into())
+            .unwrap_or_else(|| t!("对端", "Peer").to_string())
     }
 
     pub fn path_mode(&self) -> Option<PathMode> {
@@ -345,15 +354,49 @@ impl TuiApp {
 
     pub fn phase_short(&self) -> (&'static str, u32) {
         match &self.phase {
-            ConnectionPhase::Idle => ("空闲", crate::ui::TEXT_3),
-            ConnectionPhase::WaitingForPeer { .. } => ("等待对端加入房间", crate::ui::ACCENT),
-            ConnectionPhase::ExchangingCandidates => ("交换候选地址", crate::ui::BLUE),
-            ConnectionPhase::Punching => ("UDP 打洞中", crate::ui::BLUE),
-            ConnectionPhase::DirectConnected { .. } => ("P2P 直连已建立", crate::ui::GREEN),
-            ConnectionPhase::RelayRequested { .. } => ("正在申请 TURN 中继", crate::ui::AMBER),
-            ConnectionPhase::RelayConnecting { .. } => ("正在绑定 TURN 中继", crate::ui::AMBER),
-            ConnectionPhase::RelayConnected { .. } => ("TURN 中继已连通", crate::ui::AMBER),
+            ConnectionPhase::Idle => (t!("空闲", "Idle"), crate::ui::TEXT_3),
+            ConnectionPhase::WaitingForPeer { .. } => (
+                t!("等待对端加入房间", "Waiting for peer to join"),
+                crate::ui::ACCENT,
+            ),
+            ConnectionPhase::ExchangingCandidates => {
+                (t!("交换候选地址", "Exchanging candidates"), crate::ui::BLUE)
+            }
+            ConnectionPhase::Punching => (t!("UDP 打洞中", "UDP punching"), crate::ui::BLUE),
+            ConnectionPhase::DirectConnected { .. } => {
+                (t!("P2P 直连已建立", "P2P direct connected"), crate::ui::GREEN)
+            }
+            ConnectionPhase::RelayRequested { .. } => (
+                t!("正在申请 TURN 中继", "Requesting TURN relay"),
+                crate::ui::AMBER,
+            ),
+            ConnectionPhase::RelayConnecting { .. } => (
+                t!("正在绑定 TURN 中继", "Binding TURN relay"),
+                crate::ui::AMBER,
+            ),
+            ConnectionPhase::RelayConnected { .. } => (
+                t!("TURN 中继已连通", "TURN relay connected"),
+                crate::ui::AMBER,
+            ),
         }
+    }
+
+    /// Switch between Chinese and English and remember the choice.
+    pub fn toggle_language(&mut self) {
+        i18n::toggle();
+        let saved = PersistedConfig {
+            server_url: self.server_url.clone(),
+            download_dir: Some(self.download_dir.clone()),
+            language: Some(i18n::current()),
+        };
+        if let Err(e) = config::save(&saved) {
+            self.error_banner = Some(tf!(
+                "保存语言配置失败：{e}",
+                "Failed to save language setting: {e}"
+            ));
+        }
+        let msg = t!("界面语言已切换为中文", "Interface language switched to English");
+        self.set_toast(msg);
     }
 
     // -----------------------------------------------------------------------
@@ -379,6 +422,7 @@ impl TuiApp {
             KeyCode::Char('c') if !ctrl => self.cancel_transfer(),
             KeyCode::Char('l') => self.leave_room(),
             KeyCode::Char('R') => self.reconnect(),
+            KeyCode::Char('g') => self.toggle_language(),
             KeyCode::Up => self.scroll_logs(1),
             KeyCode::Down => self.scroll_logs(-1),
             KeyCode::PageUp => self.scroll_logs(8),
@@ -441,9 +485,12 @@ impl TuiApp {
             ModalKind::Host => {
                 if !self.can_host() {
                     let msg = if !self.signaling_connected() {
-                        "信令服务器未连接，无法创建房间"
+                        t!("信令服务器未连接，无法创建房间", "Signaling server is not connected; cannot create a room")
                     } else {
-                        "当前正在等待对端加入或传输进行中，暂时无法创建新房间"
+                        t!(
+                            "当前正在等待对端加入或传输进行中，暂时无法创建新房间",
+                            "Waiting for a peer or a transfer is in progress; cannot create a new room"
+                        )
                     };
                     self.set_toast(msg);
                     return;
@@ -457,9 +504,12 @@ impl TuiApp {
             ModalKind::Join => {
                 if !self.can_join() {
                     let msg = if !self.signaling_connected() {
-                        "信令服务器未连接，无法加入房间"
+                        t!("信令服务器未连接，无法加入房间", "Signaling server is not connected; cannot join a room")
                     } else {
-                        "当前已在房间中，请先离开房间（l）再加入新房间"
+                        t!(
+                            "当前已在房间中，请先离开房间（l）再加入新房间",
+                            "Already in a room; leave it first (l) before joining another"
+                        )
                     };
                     self.set_toast(msg);
                     return;
@@ -493,7 +543,7 @@ impl TuiApp {
                 let paths = parse_paths(modal.input.value());
                 if paths.is_empty() {
                     self.modal = Some(Modal {
-                        error: Some("请输入至少一个文件路径".into()),
+                        error: Some(t!("请输入至少一个文件路径", "Enter at least one file path").into()),
                         ..modal
                     });
                     return;
@@ -505,7 +555,11 @@ impl TuiApp {
                     .collect();
                 if !missing.is_empty() {
                     self.modal = Some(Modal {
-                        error: Some(format!("文件不存在或不是普通文件：{}", missing.join("、"))),
+                        error: Some(if i18n::is_zh() {
+                            format!("文件不存在或不是普通文件：{}", missing.join("、"))
+                        } else {
+                            format!("File does not exist or is not a regular file: {}", missing.join(", "))
+                        }),
                         ..modal
                     });
                     return;
@@ -513,21 +567,27 @@ impl TuiApp {
                 let count = paths.len();
                 self.error_banner = None;
                 self.send(Command::HostBatch { paths });
-                self.push_log(LogLevel::Info, format!("已提交发送任务（{count} 个文件），等待计算校验和"));
-                self.set_toast("已开始准备发送");
+                self.push_log(
+                    LogLevel::Info,
+                    tf!(
+                        "已提交发送任务（{count} 个文件），等待计算校验和",
+                        "Send job submitted ({count} file(s)); hashing",
+                    ),
+                );
+                self.set_toast(t!("已开始准备发送", "Preparing to send"));
             }
             ModalKind::Join => {
                 let Some(code) = normalize_room_code(modal.input.value()) else {
                     self.modal = Some(Modal {
-                        error: Some("请输入 6 位有效房间码（字母与数字）".into()),
+                        error: Some(t!("请输入 6 位有效房间码（字母与数字）", "Enter a valid 6-character room code (letters and digits)").into()),
                         ..modal
                     });
                     return;
                 };
                 self.error_banner = None;
                 self.send(Command::Join { room: code.clone() });
-                self.push_log(LogLevel::Info, format!("正在加入房间 {code}"));
-                self.set_toast(format!("正在加入房间 {code}"));
+                self.push_log(LogLevel::Info, tf!("正在加入房间 {code}", "Joining room {code}"));
+                self.set_toast(tf!("正在加入房间 {code}", "Joining room {code}"));
             }
             ModalKind::Server => {
                 let url = match config::normalize_server_url(modal.input.value()) {
@@ -543,17 +603,21 @@ impl TuiApp {
                 let saved = PersistedConfig {
                     server_url: url.clone(),
                     download_dir: Some(self.download_dir.clone()),
+                    language: Some(i18n::current()),
                 };
                 if let Err(e) = config::save(&saved) {
                     self.modal = Some(Modal {
-                        error: Some(format!("保存配置失败：{e}")),
+                        error: Some(tf!("保存配置失败：{e}", "Failed to save config: {e}")),
                         ..modal
                     });
                     return;
                 }
                 if url == self.server_url {
-                    self.push_log(LogLevel::Info, format!("信令服务器配置已保存：{url}"));
-                    self.set_toast("服务器配置已保存");
+                    self.push_log(
+                        LogLevel::Info,
+                        tf!("信令服务器配置已保存：{url}", "Signaling server saved: {url}"),
+                    );
+                    self.set_toast(t!("服务器配置已保存", "Server settings saved"));
                     return;
                 }
                 self.restart_engine(url);
@@ -562,7 +626,7 @@ impl TuiApp {
                 let raw = modal.input.value().trim();
                 if raw.is_empty() {
                     self.modal = Some(Modal {
-                        error: Some("请输入目录路径".into()),
+                        error: Some(t!("请输入目录路径", "Enter a directory path").into()),
                         ..modal
                     });
                     return;
@@ -570,7 +634,7 @@ impl TuiApp {
                 let dir = PathBuf::from(raw);
                 if let Err(e) = std::fs::create_dir_all(&dir) {
                     self.modal = Some(Modal {
-                        error: Some(format!("无法创建目录：{e}")),
+                        error: Some(tf!("无法创建目录：{e}", "Failed to create directory: {e}")),
                         ..modal
                     });
                     return;
@@ -580,12 +644,19 @@ impl TuiApp {
                 let saved = PersistedConfig {
                     server_url: self.server_url.clone(),
                     download_dir: Some(dir.clone()),
+                    language: Some(i18n::current()),
                 };
                 if let Err(e) = config::save(&saved) {
-                    self.error_banner = Some(format!("保存接收目录配置失败：{e}"));
+                    self.error_banner = Some(tf!(
+                        "保存接收目录配置失败：{e}",
+                        "Failed to save download directory: {e}"
+                    ));
                 }
-                self.push_log(LogLevel::Info, format!("接收目录已更新：{}", dir.display()));
-                self.set_toast("接收目录已更新");
+                self.push_log(
+                    LogLevel::Info,
+                    tf!("接收目录已更新：{}", "Download directory updated: {}", dir.display()),
+                );
+                self.set_toast(t!("接收目录已更新", "Download directory updated"));
             }
         }
     }
@@ -598,18 +669,21 @@ impl TuiApp {
         match self.pending_offer_id() {
             Some(transfer_id) => {
                 self.send(Command::AcceptOffer { transfer_id });
-                self.set_toast("已接受，开始接收");
+                self.set_toast(t!("已接受，开始接收", "Accepted; receiving"));
             }
-            None => self.set_toast("当前没有待确认的文件请求"),
+            None => self.set_toast(t!("当前没有待确认的文件请求", "No pending file request")),
         }
     }
 
     fn accept_rest(&mut self) {
         if self.pending_offer_id().is_some() {
             self.send(Command::AcceptRest);
-            self.set_toast("已接受并自动接收本批剩余文件");
+            self.set_toast(t!(
+                "已接受并自动接收本批剩余文件",
+                "Accepted; remaining files in this batch will be received automatically"
+            ));
         } else {
-            self.set_toast("当前没有待确认的文件请求");
+            self.set_toast(t!("当前没有待确认的文件请求", "No pending file request"));
         }
     }
 
@@ -617,34 +691,37 @@ impl TuiApp {
         match self.pending_offer_id() {
             Some(transfer_id) => {
                 self.send(Command::RejectOffer { transfer_id });
-                self.set_toast("已拒绝文件请求");
+                self.set_toast(t!("已拒绝文件请求", "File request rejected"));
             }
-            None => self.set_toast("当前没有待确认的文件请求"),
+            None => self.set_toast(t!("当前没有待确认的文件请求", "No pending file request")),
         }
     }
 
     fn cancel_transfer(&mut self) {
         if self.can_cancel() {
             self.send(Command::CancelTransfer);
-            self.push_log(LogLevel::Warn, "已请求取消当前传输");
+            self.push_log(LogLevel::Warn, t!("已请求取消当前传输", "Transfer cancellation requested"));
         } else {
-            self.set_toast("当前没有可取消的传输");
+            self.set_toast(t!("当前没有可取消的传输", "No transfer to cancel"));
         }
     }
 
     fn leave_room(&mut self) {
         if matches!(self.room, RoomStatus::None) {
-            self.set_toast("当前不在任何房间");
+            self.set_toast(t!("当前不在任何房间", "Not in any room"));
             return;
         }
         self.send(Command::Leave);
-        self.push_log(LogLevel::Info, "正在离开房间");
+        self.push_log(LogLevel::Info, t!("正在离开房间", "Leaving room"));
     }
 
     fn reconnect(&mut self) {
         self.send(Command::Reconnect);
         self.error_banner = None;
-        self.push_log(LogLevel::Info, "正在重新连接信令服务器");
+        self.push_log(
+            LogLevel::Info,
+            t!("正在重新连接信令服务器", "Reconnecting to the signaling server"),
+        );
     }
 
     fn scroll_logs(&mut self, delta: isize) {
@@ -671,8 +748,11 @@ impl TuiApp {
         self.transfer = None;
         self.error_banner = None;
         self.spawn_engine();
-        self.push_log(LogLevel::Info, format!("已切换信令服务器：{server_url}"));
-        self.set_toast(format!("已切换至 {server_url}"));
+        self.push_log(
+            LogLevel::Info,
+            tf!("已切换信令服务器：{server_url}", "Signaling server switched: {server_url}"),
+        );
+        self.set_toast(tf!("已切换至 {server_url}", "Switched to {server_url}"));
     }
 }
 
@@ -757,8 +837,8 @@ pub fn level_color(level: LogLevel) -> u32 {
 
 pub fn room_role_label(role: RoomRole) -> &'static str {
     match role {
-        RoomRole::Host => "房主",
-        RoomRole::Guest => "访客",
+        RoomRole::Host => t!("房主", "Host"),
+        RoomRole::Guest => t!("访客", "Guest"),
     }
 }
 

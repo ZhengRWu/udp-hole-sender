@@ -40,8 +40,15 @@ fn render(app: &TuiApp) -> String {
     let area = buffer.area;
     let mut out = String::new();
     for y in 0..area.height {
-        for x in 0..area.width {
-            out.push_str(buffer[(x, y)].symbol());
+        let mut x = 0;
+        while x < area.width {
+            let cell = &buffer[(x, y)];
+            let symbol = cell.symbol();
+            out.push_str(symbol);
+            // A wide (CJK) symbol covers the next cell, which was reset to a
+            // blank placeholder by the buffer.
+            let width = ratatui::text::Span::raw(symbol).width().max(1) as u16;
+            x += width;
         }
         out.push('\n');
     }
@@ -91,6 +98,27 @@ fn tui_direct_transfer_with_manual_accept() {
         preferred_room: Some("TUK234".into()),
         auto_accept: false,
     });
+    // Wait until the host has created the room (like a real user reading the
+    // room code before the receiver types it in).
+    let setup_deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < setup_deadline {
+        host.drain_events();
+        if matches!(host.room, punch_core::RoomStatus::Waiting { .. }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        matches!(host.room, punch_core::RoomStatus::Waiting { .. }),
+        "host never created the room: {:?}",
+        host.room
+    );
+    let waiting_screen = render(&host);
+    assert!(
+        waiting_screen.contains("等待对端输入此码加入"),
+        "room card did not render waiting state:\n{waiting_screen}"
+    );
+
     let mut guest = TuiApp::new(LaunchOptions {
         server_url: ws_url,
         name: "TUI接收端".into(),
@@ -132,6 +160,14 @@ fn tui_direct_transfer_with_manual_accept() {
         std::thread::sleep(Duration::from_millis(20));
     }
 
+    if !saw_offer_prompt || !completed {
+        for (label, app) in [("HOST", &host), ("GUEST", &guest)] {
+            eprintln!("==== {label} room={:?} phase={:?}", app.room, app.phase);
+            for log in &app.logs {
+                eprintln!("  [{}] {:?} {}", log.time, log.level, log.message);
+            }
+        }
+    }
     assert!(saw_offer_prompt, "guest never saw the incoming offer");
     assert!(completed, "transfer did not complete before timeout");
 
@@ -156,4 +192,19 @@ fn tui_direct_transfer_with_manual_accept() {
     assert!(screen.contains("tui-demo.bin"), "pasted path not rendered:\n{screen}");
     press(&mut guest, KeyCode::Esc);
     assert!(guest.modal.is_none(), "Esc must close the modal");
+
+    // English rendering: every panel follows the language setting.
+    punch_core::i18n::set_current(punch_core::i18n::Lang::En);
+    let screen = render(&guest);
+    assert!(
+        screen.contains("Transfer History"),
+        "English history panel missing:
+{screen}"
+    );
+    assert!(
+        screen.contains("Completed"),
+        "English completed state missing:
+{screen}"
+    );
+    punch_core::i18n::set_current(punch_core::i18n::Lang::Zh);
 }

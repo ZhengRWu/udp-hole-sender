@@ -136,6 +136,41 @@ pub enum RelayReason {
 }
 
 impl RelayReason {
+    pub fn label(self) -> &'static str {
+        match self {
+            RelayReason::SymmetricSymmetric => crate::i18n::tr(
+                "双方均为对称型 NAT，映射端口无法预测",
+                "Both peers are behind symmetric NATs; mapped ports are unpredictable",
+            ),
+            RelayReason::SymmetricRestricted => crate::i18n::tr(
+                "对称型 NAT 与限制型 NAT 无法直接打洞",
+                "Symmetric NAT with a restricted NAT cannot punch directly",
+            ),
+            RelayReason::PunchTimeout => crate::i18n::tr(
+                "直连打洞超时，自动切换 TURN 中继",
+                "Direct hole punching timed out; switching to the TURN relay",
+            ),
+            RelayReason::PeerFallback => crate::i18n::tr(
+                "对端已切换至 TURN 中继，本端同步切换",
+                "The peer switched to the TURN relay; following along",
+            ),
+            RelayReason::Forced => crate::i18n::tr(
+                "已按配置强制使用 TURN 中继",
+                "TURN relay forced by configuration",
+            ),
+        }
+    }
+
+    pub fn short(self) -> &'static str {
+        match self {
+            RelayReason::SymmetricSymmetric => crate::i18n::tr("对称型 × 对称型", "Symmetric × Symmetric"),
+            RelayReason::SymmetricRestricted => crate::i18n::tr("对称型 × 限制型", "Symmetric × Restricted"),
+            RelayReason::PunchTimeout => crate::i18n::tr("打洞超时", "Punch timeout"),
+            RelayReason::PeerFallback => crate::i18n::tr("对端回退", "Peer fallback"),
+            RelayReason::Forced => crate::i18n::tr("强制中继", "Forced relay"),
+        }
+    }
+
     pub fn label_zh(self) -> &'static str {
         match self {
             RelayReason::SymmetricSymmetric => "双方均为对称型 NAT，映射端口无法预测",
@@ -165,6 +200,13 @@ pub enum PathMode {
 }
 
 impl PathMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            PathMode::Direct => crate::i18n::tr("P2P 直连", "P2P Direct"),
+            PathMode::Relay => crate::i18n::tr("TURN 中继", "TURN Relay"),
+        }
+    }
+
     pub fn label_zh(self) -> &'static str {
         match self {
             PathMode::Direct => "P2P 直连",
@@ -224,6 +266,13 @@ pub enum Direction {
 }
 
 impl Direction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Direction::Send => crate::i18n::tr("发送", "Send"),
+            Direction::Receive => crate::i18n::tr("接收", "Receive"),
+        }
+    }
+
     pub fn label_zh(self) -> &'static str {
         match self {
             Direction::Send => "发送",
@@ -272,6 +321,22 @@ impl TransferState {
                 | TransferState::Receiving
                 | TransferState::Verifying
         )
+    }
+
+    pub fn label(self) -> &'static str {
+        use crate::i18n::tr;
+        match self {
+            TransferState::Preparing => tr("计算校验和", "Hashing"),
+            TransferState::WaitingForPeer => tr("等待对端", "Waiting for peer"),
+            TransferState::WaitingAccept => tr("等待确认", "Waiting for approval"),
+            TransferState::Sending => tr("发送中", "Sending"),
+            TransferState::Receiving => tr("接收中", "Receiving"),
+            TransferState::Verifying => tr("校验文件", "Verifying"),
+            TransferState::Completed => tr("传输完成", "Completed"),
+            TransferState::Rejected => tr("已拒绝", "Rejected"),
+            TransferState::Failed => tr("传输失败", "Failed"),
+            TransferState::Canceled => tr("已取消", "Canceled"),
+        }
     }
 
     pub fn label_zh(self) -> &'static str {

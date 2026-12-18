@@ -6,6 +6,7 @@
 
 pub mod config;
 pub mod engine;
+pub mod i18n;
 pub mod io;
 pub mod nat;
 pub mod transfer;

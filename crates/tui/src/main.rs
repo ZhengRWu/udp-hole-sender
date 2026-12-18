@@ -53,6 +53,10 @@ struct Args {
     /// 自动接受收到的文件请求（默认需要按 a 接受）
     #[arg(long)]
     auto_accept: bool,
+
+    /// 界面语言：zh 或 en；不传则使用上次保存的语言（默认中文）
+    #[arg(long)]
+    lang: Option<String>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -61,6 +65,14 @@ fn main() -> anyhow::Result<()> {
     // Precedence: explicit --server for this run > address saved from the UI > default.
     // The receive directory follows the same rule: --download-dir > UI-saved > <cwd>/received.
     let saved = config::load();
+    let lang = args
+        .lang
+        .as_deref()
+        .and_then(punch_core::i18n::Lang::parse)
+        .or(saved.language)
+        .unwrap_or_default();
+    punch_core::i18n::set_current(lang);
+    let default_name = punch_core::i18n::tr("节点", "Node").to_string();
     let download_dir = args
         .download_dir
         .or_else(|| saved.download_dir.clone())
@@ -77,7 +89,11 @@ fn main() -> anyhow::Result<()> {
 
     let launch = LaunchOptions {
         server_url: initial_server,
-        name: args.name,
+        name: if args.name == "节点" && lang == punch_core::i18n::Lang::En {
+            default_name
+        } else {
+            args.name
+        },
         download_dir,
         auto_host: args.auto_host,
         auto_join: args.auto_join,
@@ -86,7 +102,11 @@ fn main() -> anyhow::Result<()> {
         auto_accept: args.auto_accept,
     };
 
-    let mut terminal = ratatui::try_init().context("无法初始化终端（请在交互式终端中运行）")?;
+    let mut terminal = ratatui::try_init()
+        .context(punch_core::i18n::tr(
+            "无法初始化终端（请在交互式终端中运行）",
+            "Cannot initialize the terminal (run this in an interactive terminal)",
+        ))?;
     let _ = execute!(std::io::stdout(), EnableBracketedPaste);
     let result = run(&mut terminal, launch);
     let _ = execute!(std::io::stdout(), DisableBracketedPaste);

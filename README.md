@@ -1,6 +1,8 @@
 # UDP 打洞文件传输（Rust + GPUI）
 
-一个用 Rust 编写的点对点文件传输程序：**无界面信令/TURN 服务器 `punchd`** + **GPUI 暗色仪表盘客户端 `udp-punch`**。
+简体中文 | [English](README.en.md)
+
+一个用 Rust 编写的点对点文件传输程序：**无界面信令/TURN 服务器 `punchd`** + **GPUI 暗色仪表盘客户端 `udp-punch`** + **终端 TUI 客户端 `udp-punch-tui`**（与 GPUI 客户端共用同一套 `punch-core` 引擎与配置文件，适合 SSH/服务器/纯终端环境）。
 客户端先用 STUN 式探测识别本机 NAT 类型，再通过信令服务器交换候选地址，优先 **UDP 打洞直连**；遇到无法直连的 NAT 组合或打洞超时时，自动回退到 **TURN 风格 UDP 中继**，并在客户端界面中显著提示。
 
 界面风格参考了给定的数据库管理工具截图：近黑底色、炭灰卡片、1px 细边框、青绿/蓝/琥珀点缀、左侧树状侧栏 + 顶部统计卡 + 快速开始 + 房间操作 + 传输进度 + 日志 + 历史记录。
@@ -37,7 +39,7 @@ TURN 兜底生效时，顶部琥珀色横幅、顶栏标签、「传输路径」
 - **多文件批量发送**：文件选择框支持多选（或 `--auto-host a.bin b.bin c.bin`）；发送端逐个哈希并自动排队发送，同一房间与打洞链路上复用连接；每个文件独立确认/校验/归档，被拒绝的文件自动跳过到下一个，失败或取消则停止剩余队列。进度卡显示「第 x/y 个文件」，接收方可逐个接受/拒绝，也可点「全部接受」一次性接收同批剩余文件（`AcceptRest`）；`FileOffer` 携带可选 `batch_index / batch_total`，兼容旧版对端。
 - **传输结束后保留房间、双向轮流发送**：单个/批量传输完成、失败或被拒绝后客户端**不会自动离开房间**，房间与 UDP 路径保持到程序退出或手动点击「离开房间（房主离开则关闭房间）」。双方在已配对的同一房间内都可再次点击「选择文件」或传输卡上的「继续发送文件」（`Command::HostBatch` 复用当前房间，不改写房间成员身份，无需重新加入）；原接收方也可直接向原发送方发起传输，传输方与接收方互换，房间码始终不变。
 - **接收确认**：默认由用户在界面点击「接受并接收 / 全部接受 / 拒绝」，也可用 `--auto-accept` 自动接收（批量场景会自动接收全部文件）。
-- **GPUI 桌面界面**：中文界面；自定义无边框标题栏（嵌入最小化 / 全屏切换 / 关闭按钮，标题栏空白区域可拖动、双击原生最大化/还原）；房间码 6 格大字展示与复制；NAT 探测详情；连接阶段时间线；实时速率/ETA/进度条；活动日志；传输记录；接收目录选择。
+- **GPUI 桌面界面**：中/英文双语界面（顶栏 `EN / 中文` 按钮一键切换并记住选择）；自定义无边框标题栏（嵌入最小化 / 全屏切换 / 关闭按钮，标题栏空白区域可拖动、双击原生最大化/还原）；房间码 6 格大字展示与复制；NAT 探测详情；连接阶段时间线；实时速率/ETA/进度条；活动日志；传输记录；接收目录选择。
 - **可完整编辑的输入框**（房间码与信令服务器地址共用，`crates/client/src/text_field.rs`）：点击任意字符之间定位闪烁光标；鼠标拖拽、双击、`Shift+方向键/Home/End` 选择文本（高亮显示）；`←/→/Home/End` 移动、`Ctrl+←/→` 按词移动、`Backspace/Delete`（`Ctrl` 按词删除）；`Ctrl+A` 全选、`Ctrl+C/X/V` 复制/剪切/粘贴；输入超出宽度时自动横向滚动并保持光标可见；房间码自动转大写、过滤非法字符并限 6 位。
 - **无命令行黑框**：Windows 下以 GUI 子系统（`windows_subsystem = "windows"`）编译，双击或启动 `udp-punch.exe` 不会弹出控制台窗口。
 - **信令服务器地址与接收目录可配置并记忆**：点击左侧「信令服务器」卡片上的「更改」，在弹窗中输入地址并「保存并连接」；点击「接收设置 / 接收文件保存目录」的「更改」选择目录（立即发送 `Command::SetDownloadDir` 作用于下一个接收文件，并写入配置）。两者都会写入 `%APPDATA%\udp-punch\config.json`，下次启动自动使用。
@@ -114,10 +116,11 @@ TURN 兜底生效时，顶部琥珀色横幅、顶栏标签、「传输路径」
 环境要求：Rust 稳定版（edition 2024，已在 `rustc 1.99.1 x86_64-pc-windows-msvc` 验证）；Windows 需要 MSVC 生成工具；首次编译 GPUI 依赖较多（约 15–20 分钟）。
 
 ```bash
-cargo build --release -p punch-server -p udp-punch-client
+cargo build --release -p punch-server -p udp-punch-client -p udp-punch-tui
 # 产物：
-#   target/release/punchd.exe      服务器（无界面）
-#   target/release/udp-punch.exe   GPUI 客户端
+#   target/release/punchd.exe          服务器（无界面）
+#   target/release/udp-punch.exe       GPUI 客户端
+#   target/release/udp-punch-tui.exe   终端 TUI 客户端
 ```
 
 > **依赖镜像**：仓库内 `.cargo/config.toml` 使用清华 TUNA 稀疏索引（不修改全局 `~/.cargo/config.toml`）。
@@ -196,6 +199,7 @@ target/release/udp-punch.exe --server ws://127.0.0.1:9700/ws --name 节点A
 | `--room <房间码>` | 随机 | 与 `--auto-host` 搭配，指定创建房间的 6 位码 |
 | `--auto-accept` | 关闭 | 自动接受收到的文件请求 |
 | `--force-relay` | 关闭 | 跳过打洞，强制使用 TURN 中继（验证兜底链路/直连 UDP 被封锁的网络） |
+| `--lang <zh\|en>` | 上次保存的语言（默认 `zh`） | 界面语言：中文或英文，同时作用于 GPUI 与 TUI 界面、引擎日志与错误提示 |
 
 自动化/演示示例：
 
@@ -209,6 +213,35 @@ target/release/udp-punch.exe --name 接收端 --auto-join ABCD23 --auto-accept -
 # 强制 TURN 兜底演示：任意一端或两端加 --force-relay
 ```
 
+### 3. 终端 TUI 客户端（`udp-punch-tui`）
+
+```bash
+target/release/udp-punch-tui.exe --server ws://127.0.0.1:9700/ws --name 节点A
+```
+
+命令行参数与 GPUI 客户端完全一致（`--server` / `--name` / `--download-dir` / `--auto-host` / `--auto-join` / `--room` / `--force-relay` / `--auto-accept` / `--lang`），同样读取并写入同一份 `config.json`。界面为 Ratatui 暗色仪表盘（最低 80×25 终端即可使用）：
+
+- **顶栏**：应用名、节点名、信令地址，右侧状态徽标（信令 已连接/连接中/已断开、P2P 直连 / TURN 中继、TURN 中继兜底）。
+- **TURN 兜底横幅**：进入中继阶段时立即显示琥珀色横幅，说明回退原因与中继地址，与 GPUI 版一致。
+- **四张统计卡**：连接状态、NAT 类型、传输路径、接收目录。
+- **左侧**：房间卡片（角色、状态、6 格大字房间码、对端 NAT/地址、连接阶段）与文件传输卡片（状态徽标、方向与文件名、批量序号、进度条、速率/ETA、接收确认提示、保存路径）。
+- **右侧**：传输记录（最近完成/失败的文件）与活动日志（支持上下键滚动，`End` 回到尾部）。
+- **底部**：快捷键提示与短暂 toast；所有输入（房间码、文件路径、服务器地址、接收目录）都在居中弹窗中完成，支持粘贴（含中文路径）与 `Ctrl+U` 清空。
+
+| 按键 | 功能 |
+|---|---|
+| `h` | 输入文件路径（多个用空格分隔，含空格路径加双引号）创建房间并发送；已配对房间内可继续发送 |
+| `j` | 输入 6 位房间码加入房间（自动转大写、过滤非法字符） |
+| `a` / `A` / `r` | 接受当前文件请求 / 全部接受本批剩余文件 / 拒绝 |
+| `c` | 取消当前传输 |
+| `l` | 离开房间（房主离开则关闭房间） |
+| `e` | 修改信令服务器地址（写入配置并立即切换重连） |
+| `d` | 修改接收目录（写入配置并作用于后续接收文件） |
+| `R` | 重新连接信令服务器 |
+| `g` | 切换界面语言（中文 / English，写入配置并记住） |
+| `↑` / `↓` / `PgUp` / `PgDn` / `Home` / `End` | 滚动活动日志（`End` 回到尾部跟随） |
+| `q` / `Ctrl+C` | 退出（弹窗内 `Esc` 取消，`Enter` 确认） |
+
 ---
 
 ## 测试
@@ -216,6 +249,9 @@ target/release/udp-punch.exe --name 接收端 --auto-join ABCD23 --auto-accept -
 ```bash
 # 协议/工具单元测试 + NAT 矩阵端到端测试（23 个用例 + 1 个需手动运行的真实链路用例）
 cargo test -p punch-proto -p punch-core
+
+# TUI 客户端单元测试 + 端到端测试（真实 punchd、真实 UDP、TestBackend 渲染，手动按 a 接受）
+cargo test -p udp-punch-tui
 
 # 对已部署的信令服务器做真实链路长连接验证（默认空闲 420 秒后再加入并传输）
 PUNCH_REAL_SERVER=ws://example.com:9700/ws cargo test -p punch-core --test nat_matrix signaling_survives_idle_against_real_server -- --ignored --nocapture
@@ -248,9 +284,11 @@ udp-hole-sender/
 ├─ crates/
 │  ├─ proto/                   共享协议：NAT 类型、探测包、UHP1 数据包、信令 JSON
 │  ├─ server/                  punchd：/ws 信令 + NAT 探测 + TURN 中继
-│  ├─ client-core/             引擎：信令客户端、NAT 探测、打洞/回退状态机、可靠传输
+│  ├─ client-core/             引擎：信令客户端、NAT 探测、打洞/回退状态机、可靠传输、持久化配置（config.rs）
 │  │  └─ tests/nat_matrix.rs   软件 NAT 模拟器 + 20 个端到端用例（另含 1 个针对已部署服务器的手动用例）
-│  └─ client/                  udp-punch：GPUI 界面（app.rs 状态与渲染、theme.rs 配色）
+│  ├─ client/                  udp-punch：GPUI 界面（app.rs 状态与渲染、theme.rs 配色）
+│  └─ tui/                     udp-punch-tui：终端 TUI 界面（app.rs 状态/按键、ui.rs Ratatui 渲染、input.rs 输入框）
+│     └─ tests/tui_e2e.rs      真实 punchd + 真实 UDP 套接字驱动两个 TuiApp，按键接受并校验传输与渲染
 ├─ vendor/
 │  ├─ gpui/                    gpui 0.3.0（仅替换 DropGuard，Apache-2.0）
 │  └─ gpui-macros/             gpui-macros 0.3.0（仅替换 trim_prefix(char)，Apache-2.0）

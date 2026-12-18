@@ -26,6 +26,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
 use crate::io::UdpIo;
+use crate::i18n;
+use crate::{t, tf};
 use crate::nat::{refresh_public_addr, run_nat_probe};
 use crate::transfer::{
     Incoming, IncomingStage, Outgoing, RecvTick, SegmentPlan, SendStage, SendTick,
@@ -171,7 +173,10 @@ impl Engine {
                     Ok(rt) => rt,
                     Err(e) => {
                         let _ = events.send(CoreEvent::Error {
-                            message: format!("无法创建网络运行时：{e}"),
+                            message: tf!(
+                                "无法创建网络运行时：{e}",
+                                "Failed to create network runtime: {e}"
+                            ),
                         });
                         return;
                     }
@@ -288,7 +293,10 @@ async fn engine_outer(
                 events.emit(CoreEvent::Signaling(SignalingState::Disconnected {
                     reason: reason.clone(),
                 }));
-                events.log(LogLevel::Warn, format!("信令连接已断开：{reason}"));
+                events.log(
+                    LogLevel::Warn,
+                    tf!("信令连接已断开：{reason}", "Signaling disconnected: {reason}"),
+                );
 
                 // Reconnect automatically with an exponential backoff. The
                 // user can still trigger an immediate retry, and commands that
@@ -339,7 +347,10 @@ async fn run_session(
             Ok(sock) => UdpIo::Socket(Arc::new(sock)),
             Err(e) => {
                 return SessionExit::Disconnected {
-                    reason: format!("绑定本地 UDP 端口失败：{e}"),
+                    reason: tf!(
+                        "绑定本地 UDP 端口失败：{e}",
+                        "Failed to bind local UDP port: {e}"
+                    ),
                     resume: Resume::None,
                 };
             }
@@ -348,7 +359,7 @@ async fn run_session(
             Some(io) => io,
             None => {
                 return SessionExit::Disconnected {
-                    reason: "虚拟 UDP 传输已关闭".into(),
+                    reason: t!("虚拟 UDP 传输已关闭", "Virtual UDP transport closed").into(),
                     resume: Resume::None,
                 };
             }
@@ -359,13 +370,21 @@ async fn run_session(
         Ok(Ok((ws, _resp))) => ws,
         Ok(Err(e)) => {
             return SessionExit::Disconnected {
-                reason: format!("无法连接信令服务器 {}：{e}", config.server_url),
+                reason: tf!(
+                    "无法连接信令服务器 {}：{e}",
+                    "Cannot connect to signaling server {}: {e}",
+                    config.server_url
+                ),
                 resume: Resume::None,
             };
         }
         Err(_) => {
             return SessionExit::Disconnected {
-                reason: format!("连接信令服务器 {} 超时", config.server_url),
+                reason: tf!(
+                    "连接信令服务器 {} 超时",
+                    "Timed out connecting to signaling server {}",
+                    config.server_url
+                ),
                 resume: Resume::None,
             };
         }
@@ -387,20 +406,28 @@ async fn run_session(
             }
             Ok(Some(Ok(Message::Close(_)))) | Ok(None) => {
                 return SessionExit::Disconnected {
-                    reason: "信令服务器在握手阶段关闭了连接".into(),
+                    reason: t!(
+                        "信令服务器在握手阶段关闭了连接",
+                        "Signaling server closed the connection during handshake"
+                    )
+                    .into(),
                     resume: Resume::None,
                 };
             }
             Ok(Some(Err(e))) => {
                 return SessionExit::Disconnected {
-                    reason: format!("信令连接错误：{e}"),
+                    reason: tf!("信令连接错误：{e}", "Signaling connection error: {e}"),
                     resume: Resume::None,
                 };
             }
             Ok(Some(Ok(_))) => {}
             Err(_) => {
                 return SessionExit::Disconnected {
-                    reason: "等待信令服务器欢迎消息超时".into(),
+                    reason: t!(
+                        "等待信令服务器欢迎消息超时",
+                        "Timed out waiting for the signaling server welcome message"
+                    )
+                    .into(),
                     resume: Resume::None,
                 };
             }
@@ -410,7 +437,7 @@ async fn run_session(
 
     let base = config.name.trim();
     let name = if base.is_empty() {
-        format!("节点-{suffix}")
+        tf!("节点-{suffix}", "Node-{suffix}")
     } else {
         format!("{base}-{suffix}")
     };
@@ -421,7 +448,14 @@ async fn run_session(
         server_url: config.server_url.clone(),
         nat_config: nat_config.clone(),
     }));
-    events.log(LogLevel::Info, format!("已连接信令服务器 {}", config.server_url));
+    events.log(
+        LogLevel::Info,
+        tf!(
+            "已连接信令服务器 {}",
+            "Connected to signaling server {}",
+            config.server_url
+        ),
+    );
 
     // NAT discovery on the same UDP socket that will be used for punching.
     let report = match tokio::time::timeout(Duration::from_secs(20), run_nat_probe(&mut io, &nat_config)).await {
@@ -434,18 +468,19 @@ async fn run_session(
         }
         Err(_) => {
             return SessionExit::Disconnected {
-                reason: "NAT 类型探测超时".into(),
+                reason: t!("NAT 类型探测超时", "NAT type detection timed out").into(),
                 resume: Resume::None,
             };
         }
     };
     events.log(
         LogLevel::Success,
-        format!(
+        tf!(
             "NAT 检测完成：{}（{} / {}），公网映射 {}",
-            report.nat.label_zh(),
-            report.mapping.label_zh(),
-            report.filtering.label_zh(),
+            "NAT detection complete: {} ({} / {}), public mapping {}",
+            i18n::nat_label(report.nat),
+            i18n::mapping_label(report.mapping),
+            i18n::filtering_label(report.filtering),
             report.public_addr
         ),
     );
@@ -753,7 +788,7 @@ impl<'a> Session<'a> {
         self.peer
             .as_ref()
             .map(|p| p.name.clone())
-            .unwrap_or_else(|| "对端".to_string())
+            .unwrap_or_else(|| t!("对端", "Peer").to_string())
     }
 
     /// Send a signaling message. Returns `false` when the socket is gone.
@@ -761,13 +796,19 @@ impl<'a> Session<'a> {
         match serde_json::to_string(msg) {
             Ok(text) => {
                 if let Err(e) = self.ws_tx.send(Message::Text(text.into())).await {
-                    self.fatal = Some(format!("发送信令消息失败：{e}"));
+                    self.fatal = Some(tf!(
+                        "发送信令消息失败：{e}",
+                        "Failed to send signaling message: {e}"
+                    ));
                     return false;
                 }
                 true
             }
             Err(e) => {
-                self.fatal = Some(format!("编码信令消息失败：{e}"));
+                self.fatal = Some(tf!(
+                    "编码信令消息失败：{e}",
+                    "Failed to encode signaling message: {e}"
+                ));
                 false
             }
         }
@@ -804,14 +845,28 @@ impl<'a> Session<'a> {
                         // it so the connection is not reaped by an idle timer.
                         Some(Ok(Message::Ping(data))) => {
                             if let Err(e) = self.ws_tx.send(Message::Pong(data)).await {
-                                self.fatal = Some(format!("回复信令心跳失败：{e}"));
+                                self.fatal = Some(tf!(
+                                    "回复信令心跳失败：{e}",
+                                    "Failed to answer signaling heartbeat: {e}"
+                                ));
                             }
                         }
                         Some(Ok(Message::Close(_))) | None => {
-                            self.fatal = Some("信令服务器关闭了连接".into());
+                            self.fatal = Some(
+                                t!(
+                                    "信令服务器关闭了连接",
+                                    "Signaling server closed the connection"
+                                )
+                                .into(),
+                            );
                         }
                         Some(Ok(_)) => {}
-                        Some(Err(e)) => self.fatal = Some(format!("信令连接错误：{e}")),
+                        Some(Err(e)) => {
+                            self.fatal = Some(tf!(
+                                "信令连接错误：{e}",
+                                "Signaling connection error: {e}"
+                            ))
+                        }
                     }
                 }
                 udp = self.io.recv_from(&mut udp_buf) => {
@@ -825,7 +880,10 @@ impl<'a> Session<'a> {
                             // unreachable) reports WSAECONNRESET on the next recv_from. That is
                             // normal while probing candidates, so only a closed virtual link is fatal.
                             if e.kind() == std::io::ErrorKind::NotConnected {
-                                self.fatal = Some(format!("本地 UDP 传输已关闭：{e}"));
+                                self.fatal = Some(tf!(
+                                    "本地 UDP 传输已关闭：{e}",
+                                    "Local UDP transport closed: {e}"
+                                ));
                             } else {
                                 tracing::debug!(error = %e, "ignoring transient UDP receive error");
                             }
@@ -887,7 +945,14 @@ impl<'a> Session<'a> {
             Command::Reconnect => {}
             Command::SetDownloadDir { dir } => {
                 self.config.download_dir = dir.clone();
-                self.log(LogLevel::Info, format!("接收目录已设置为 {}", dir.display()));
+                self.log(
+                    LogLevel::Info,
+                    tf!(
+                        "接收目录已设置为 {}",
+                        "Download directory set to {}",
+                        dir.display()
+                    ),
+                );
             }
             Command::Host { path } => self.cmd_host(path).await,
             Command::HostBatch { paths } => self.cmd_host_batch(paths).await,
@@ -908,27 +973,42 @@ impl<'a> Session<'a> {
         // The room is kept after a transfer completes: either side may start
         // another send inside the same paired room (roles do not matter).
         if self.outgoing.is_some() || self.pending_prepare.is_some() || self.active_incoming() {
-            self.error("当前有传输正在进行，请等待完成后再发送");
+            self.error(t!(
+                "当前有传输正在进行，请等待完成后再发送",
+                "A transfer is in progress; wait for it to finish before sending"
+            ));
             return;
         }
         if paths.is_empty() {
-            self.error("请选择至少一个要发送的文件");
+            self.error(t!(
+                "请选择至少一个要发送的文件",
+                "Choose at least one file to send"
+            ));
             return;
         }
         let mut valid = Vec::new();
         for path in paths {
             match std::fs::metadata(&path) {
                 Ok(m) if m.is_file() => valid.push(path),
-                Ok(_) => self.error(format!("所选路径不是普通文件：{}", path.display())),
-                Err(e) => self.error(format!("无法读取所选文件 {}：{e}", path.display())),
+                Ok(_) => self.error(tf!(
+                    "所选路径不是普通文件：{}",
+                    "Selected path is not a regular file: {}",
+                    path.display()
+                )),
+                Err(e) => self.error(tf!(
+                    "无法读取所选文件 {}：{e}",
+                    "Cannot read selected file {}: {e}",
+                    path.display()
+                )),
             }
         }
         if valid.is_empty() {
             return;
         }
         if valid.len() > MAX_BATCH_FILES {
-            self.error(format!(
+            self.error(tf!(
                 "一次最多发送 {MAX_BATCH_FILES} 个文件（已选择 {} 个）",
+                "At most {MAX_BATCH_FILES} files can be sent at once ({} selected)",
                 valid.len()
             ));
             return;
@@ -946,11 +1026,17 @@ impl<'a> Session<'a> {
             // (it describes the room membership, not who sends now).
             self.log(
                 LogLevel::Info,
-                format!("正在通过当前房间 {code} 发送 {total} 个文件（等待确认）"),
+                tf!(
+                    "正在通过当前房间 {code} 发送 {total} 个文件（等待确认）",
+                    "Sending {total} file(s) over the current room {code} (awaiting approval)"
+                ),
             );
             if !self.start_next_queued(PreparePurpose::OfferToPeer) {
                 self.reset_batch_state();
-                self.error("没有可发送的文件（读取或计算校验和失败）");
+                self.error(t!(
+                    "没有可发送的文件（读取或计算校验和失败）",
+                    "No file to send (reading or checksum failed)"
+                ));
             }
             return;
         }
@@ -982,7 +1068,10 @@ impl<'a> Session<'a> {
 
         if !self.start_next_queued(PreparePurpose::CreateRoom) {
             self.reset_batch_state();
-            self.error("没有可发送的文件（读取或计算校验和失败）");
+            self.error(t!(
+                    "没有可发送的文件（读取或计算校验和失败）",
+                    "No file to send (reading or checksum failed)"
+                ));
         }
     }
 
@@ -1000,11 +1089,21 @@ impl<'a> Session<'a> {
         }
         if let Some(out) = &self.outgoing {
             let note = if self.peer.is_some() {
-                "校验完成，正在与对端建立连接...".to_string()
+                t!(
+                    "校验完成，正在与对端建立连接...",
+                    "Checksum ready; connecting to the peer..."
+                )
+                .to_string()
             } else if total > 1 {
-                format!("等待对端加入房间 {code}（共 {total} 个文件待发送）...")
+                tf!(
+                    "等待对端加入房间 {code}（共 {total} 个文件待发送）...",
+                    "Waiting for the peer to join room {code} ({total} files to send)..."
+                )
             } else {
-                format!("等待对端加入房间 {code}...")
+                tf!(
+                    "等待对端加入房间 {code}...",
+                    "Waiting for the peer to join room {code}..."
+                )
             };
             self.events.emit(CoreEvent::Transfer(send_snapshot(
                 out,
@@ -1037,12 +1136,23 @@ impl<'a> Session<'a> {
         for path in paths {
             match std::fs::metadata(&path) {
                 Ok(m) if m.is_file() => valid.push(path),
-                Ok(_) => self.error(format!("所选路径不是普通文件：{}，已跳过", path.display())),
-                Err(e) => self.error(format!("无法读取 {}：{e}，已跳过", path.display())),
+                Ok(_) => self.error(tf!(
+                    "所选路径不是普通文件：{}，已跳过",
+                    "Selected path is not a regular file: {}; skipped",
+                    path.display()
+                )),
+                Err(e) => self.error(tf!(
+                    "无法读取 {}：{e}，已跳过",
+                    "Cannot read {}: {e}; skipped",
+                    path.display()
+                )),
             }
         }
         if valid.is_empty() {
-            self.error("没有可发送的文件（读取或计算校验和失败）");
+            self.error(t!(
+                    "没有可发送的文件（读取或计算校验和失败）",
+                    "No file to send (reading or checksum failed)"
+                ));
             return;
         }
         let total = valid.len() as u32;
@@ -1063,7 +1173,10 @@ impl<'a> Session<'a> {
         }));
         self.log(
             LogLevel::Info,
-            format!("信令已恢复，正在重新创建房间 {code} 并继续发送"),
+            tf!(
+                "信令已恢复，正在重新创建房间 {code} 并继续发送",
+                "Signaling restored; recreating room {code} and resuming the send"
+            ),
         );
         let msg = ClientMsg::Join {
             room: code,
@@ -1076,7 +1189,10 @@ impl<'a> Session<'a> {
 
         if !self.start_next_queued(PreparePurpose::CreateRoom) {
             self.reset_batch_state();
-            self.error("没有可发送的文件（读取或计算校验和失败）");
+            self.error(t!(
+                    "没有可发送的文件（读取或计算校验和失败）",
+                    "No file to send (reading or checksum failed)"
+                ));
         }
     }
 
@@ -1099,12 +1215,20 @@ impl<'a> Session<'a> {
             let meta = match std::fs::metadata(&path) {
                 Ok(m) if m.is_file() => m,
                 Ok(_) => {
-                    self.error(format!("所选路径不是普通文件：{}，已跳过", path.display()));
+                    self.error(tf!(
+                        "所选路径不是普通文件：{}，已跳过",
+                        "Selected path is not a regular file: {}; skipped",
+                        path.display()
+                    ));
                     self.batch_done += 1;
                     continue;
                 }
                 Err(e) => {
-                    self.error(format!("无法读取 {}：{e}，已跳过", path.display()));
+                    self.error(tf!(
+                        "无法读取 {}：{e}，已跳过",
+                        "Cannot read {}: {e}; skipped",
+                        path.display()
+                    ));
                     self.batch_done += 1;
                     continue;
                 }
@@ -1117,8 +1241,9 @@ impl<'a> Session<'a> {
                 (size + chunk_size as u64 - 1) / chunk_size as u64
             };
             if total_chunks_u64 > MAX_CHUNKS as u64 {
-                self.error(format!(
+                self.error(tf!(
                     "{file_name} 过大，超出当前协议支持范围（最大约 {}），已跳过",
+                    "{file_name} is too large for the current protocol (max about {}); skipped",
                     format_bytes(MAX_CHUNKS as u64 * CHUNK_SIZE as u64)
                 ));
                 self.batch_done += 1;
@@ -1127,9 +1252,12 @@ impl<'a> Session<'a> {
             let total_chunks = total_chunks_u64 as u32;
             let transfer_id = random_nonzero();
             let prep_msg = if total > 1 {
-                format!("正在计算 BLAKE3 校验和（第 {index}/{total} 个文件）...")
+                tf!(
+                    "正在计算 BLAKE3 校验和（第 {index}/{total} 个文件）...",
+                    "Computing BLAKE3 checksum (file {index}/{total})..."
+                )
             } else {
-                "正在计算 BLAKE3 校验和...".to_string()
+                t!("正在计算 BLAKE3 校验和...", "Computing BLAKE3 checksum...").to_string()
             };
 
             self.events.emit(CoreEvent::Transfer(TransferSnapshot {
@@ -1150,13 +1278,15 @@ impl<'a> Session<'a> {
             self.log(
                 LogLevel::Info,
                 if total > 1 {
-                    format!(
+                    tf!(
                         "准备发送 {file_name}（{}）· 第 {index}/{total} 个，正在计算 BLAKE3 校验和",
+                        "Preparing to send {file_name} ({}) · file {index}/{total}, computing BLAKE3 checksum",
                         format_bytes(size)
                     )
                 } else {
-                    format!(
+                    tf!(
                         "准备发送 {file_name}（{}），正在计算 BLAKE3 校验和",
+                        "Preparing to send {file_name} ({}), computing BLAKE3 checksum",
                         format_bytes(size)
                     )
                 },
@@ -1214,7 +1344,8 @@ impl<'a> Session<'a> {
                 let digest = match digest {
                     Ok(digest) => digest,
                     Err(e) => {
-                        let message = format!("计算校验和失败：{e}");
+                        let message =
+                            tf!("计算校验和失败：{e}", "Failed to compute checksum: {e}");
                         self.events.emit(CoreEvent::Transfer(TransferSnapshot {
                             transfer_id: target.transfer_id,
                             direction: Direction::Send,
@@ -1230,7 +1361,11 @@ impl<'a> Session<'a> {
                             batch_index: target.batch_index,
                             batch_total: target.batch_total,
                         }));
-                        self.error(format!("计算校验和失败（{}）：{e}", target.name));
+                        self.error(tf!(
+                            "计算校验和失败（{}）：{e}",
+                            "Failed to compute checksum ({}): {e}",
+                            target.name
+                        ));
                         self.batch_done += 1;
                         self.continue_after_prepare(target.purpose);
                         return;
@@ -1255,7 +1390,7 @@ impl<'a> Session<'a> {
                         }
                     }
                     Err(e) => {
-                        let message = format!("打开文件失败：{e}");
+                        let message = tf!("打开文件失败：{e}", "Failed to open file: {e}");
                         self.events.emit(CoreEvent::Transfer(TransferSnapshot {
                             transfer_id: target.transfer_id,
                             direction: Direction::Send,
@@ -1271,7 +1406,11 @@ impl<'a> Session<'a> {
                             batch_index: target.batch_index,
                             batch_total: target.batch_total,
                         }));
-                        self.error(format!("打开文件失败（{}）：{e}", target.name));
+                        self.error(tf!(
+                            "打开文件失败（{}）：{e}",
+                            "Failed to open file ({}): {e}",
+                            target.name
+                        ));
                         self.batch_done += 1;
                         self.continue_after_prepare(target.purpose);
                     }
@@ -1295,7 +1434,10 @@ impl<'a> Session<'a> {
         if !self.start_next_queued(purpose) {
             self.reset_batch_state();
             if matches!(purpose, PreparePurpose::CreateRoom) {
-                self.error("没有可发送的文件（读取或计算校验和失败）");
+                self.error(t!(
+                    "没有可发送的文件（读取或计算校验和失败）",
+                    "No file to send (reading or checksum failed)"
+                ));
             }
         }
     }
@@ -1314,7 +1456,10 @@ impl<'a> Session<'a> {
         if active_batch && remaining > 0 {
             self.log(
                 LogLevel::Warn,
-                format!("已取消剩余的 {remaining} 个待发送文件：{reason}"),
+                tf!(
+                    "已取消剩余的 {remaining} 个待发送文件：{reason}",
+                    "Canceled the remaining {remaining} queued file(s): {reason}"
+                ),
             );
         }
     }
@@ -1333,7 +1478,10 @@ impl<'a> Session<'a> {
             if skipped > 0 {
                 self.log(
                     LogLevel::Warn,
-                    format!("批量发送已结束，跳过剩余 {skipped} 个文件"),
+                    tf!(
+                        "批量发送已结束，跳过剩余 {skipped} 个文件",
+                        "Batch send finished; skipped the remaining {skipped} file(s)"
+                    ),
                 );
             }
             self.reset_batch_state();
@@ -1341,7 +1489,12 @@ impl<'a> Session<'a> {
         }
         self.log(
             LogLevel::Info,
-            format!("批量发送进度 {}/{}，继续发送下一个文件", self.batch_done, total),
+            tf!(
+                "批量发送进度 {}/{}，继续发送下一个文件",
+                "Batch progress {}/{}; continuing with the next file",
+                self.batch_done,
+                total
+            ),
         );
         if !self.start_next_queued(PreparePurpose::OfferToPeer) {
             self.reset_batch_state();
@@ -1356,11 +1509,17 @@ impl<'a> Session<'a> {
 
     async fn cmd_join(&mut self, room: String) {
         if self.room.is_some() {
-            self.error("当前已在房间中，请先离开房间");
+            self.error(t!(
+                "当前已在房间中，请先离开房间",
+                "Already in a room; leave the room first"
+            ));
             return;
         }
         let Some(code) = normalize_room_code(&room) else {
-            self.error("房间码格式不正确，应为 6 位字母数字（不含 0/O/1/I）");
+            self.error(t!(
+                "房间码格式不正确，应为 6 位字母数字（不含 0/O/1/I）",
+                "Invalid room code; expected 6 alphanumeric characters (excluding 0/O/1/I)"
+            ));
             return;
         };
         self.role = Some(RoomRole::Guest);
@@ -1369,7 +1528,10 @@ impl<'a> Session<'a> {
             room: code.clone(),
             create: false,
         }));
-        self.log(LogLevel::Info, format!("正在加入房间 {code} ..."));
+        self.log(
+            LogLevel::Info,
+            tf!("正在加入房间 {code} ...", "Joining room {code} ..."),
+        );
         let msg = ClientMsg::Join {
             room: code,
             create: false,
@@ -1408,16 +1570,28 @@ impl<'a> Session<'a> {
                         0.0,
                         None,
                         Some(if out.batch_total > 1 {
-                            format!(
+                            tf!(
                                 "房间 {room} 已创建，等待对端加入（共 {} 个文件，第 {}/{} 个）",
-                                out.batch_total, out.batch_index, out.batch_total
+                                "Room {room} created; waiting for the peer ({} files, {} of {})",
+                                out.batch_total,
+                                out.batch_index,
+                                out.batch_total
                             )
                         } else {
-                            format!("房间 {room} 已创建，等待对端加入")
+                            tf!(
+                                "房间 {room} 已创建，等待对端加入",
+                                "Room {room} created; waiting for the peer"
+                            )
                         }),
                     )));
                 }
-                self.log(LogLevel::Success, format!("房间 {room} 已创建，等待对端输入房间码加入"));
+                self.log(
+                    LogLevel::Success,
+                    tf!(
+                        "房间 {room} 已创建，等待对端输入房间码加入",
+                        "Room {room} created; waiting for the peer to enter the code"
+                    ),
+                );
             }
             ServerMsg::RoomPaired {
                 room,
@@ -1462,13 +1636,14 @@ impl<'a> Session<'a> {
                 }));
                 self.log(
                     LogLevel::Success,
-                    format!(
+                    tf!(
                         "已匹配对端：{}（{}，映射 {}）",
+                        "Peer matched: {} ({}, mapping {})",
                         peer.name,
-                        peer.nat.label_zh(),
+                        i18n::nat_label(peer.nat),
                         peer.public_addr
                             .map(|a| a.to_string())
-                            .unwrap_or_else(|| "未知".into())
+                            .unwrap_or_else(|| t!("未知", "Unknown").into())
                     ),
                 );
                 self.set_phase(ConnectionPhase::ExchangingCandidates);
@@ -1481,7 +1656,13 @@ impl<'a> Session<'a> {
                         0,
                         0.0,
                         None,
-                        Some("已匹配对端，正在交换候选地址...".into()),
+                        Some(
+                            t!(
+                                "已匹配对端，正在交换候选地址...",
+                                "Peer matched; exchanging candidate addresses..."
+                            )
+                            .into(),
+                        ),
                     )));
                 }
 
@@ -1579,7 +1760,10 @@ impl<'a> Session<'a> {
                     self.events.emit(CoreEvent::Room(RoomStatus::None));
                     self.set_phase(ConnectionPhase::Idle);
                 }
-                self.error(format!("服务器错误（{code}）：{message}"));
+                self.error(tf!(
+                    "服务器错误（{code}）：{message}",
+                    "Server error ({code}): {message}"
+                ));
             }
         }
     }
@@ -1604,7 +1788,10 @@ impl<'a> Session<'a> {
         }));
         self.log(
             LogLevel::Warn,
-            format!("房间 {old} 仍被服务器占用（旧连接尚未超时），已更换房间码 {new}，请通知对端使用新房间码"),
+            tf!(
+                "房间 {old} 仍被服务器占用（旧连接尚未超时），已更换房间码 {new}，请通知对端使用新房间码",
+                "Room {old} is still occupied on the server (old connection has not timed out); switched to room code {new} — tell the peer to use the new code"
+            ),
         );
         let msg = ClientMsg::Join {
             room: new,
@@ -1690,10 +1877,11 @@ impl<'a> Session<'a> {
             self.set_phase(ConnectionPhase::Punching);
             self.log(
                 LogLevel::Info,
-                format!(
+                tf!(
                     "开始 UDP 打洞：{} × {}（候选地址 {} 个）",
-                    self.nat.label_zh(),
-                    remote.label_zh(),
+                    "Starting UDP punching: {} × {} ({} candidate address(es))",
+                    i18n::nat_label(self.nat),
+                    i18n::nat_label(remote),
                     self.peer_candidates.len()
                 ),
             );
@@ -1722,7 +1910,11 @@ impl<'a> Session<'a> {
         self.set_phase(ConnectionPhase::RelayRequested { reason });
         self.log(
             LogLevel::Warn,
-            format!("TURN 兜底触发：{}。正在申请中继会话...", reason.label_zh()),
+            tf!(
+                "TURN 兜底触发：{}。正在申请中继会话...",
+                "TURN fallback triggered: {}. Requesting a relay session...",
+                reason.label()
+            ),
         );
         if let Some(to) = self.peer.as_ref().map(|p| p.id) {
             self.ws_send(&ClientMsg::AllocateRelay { to }).await;
@@ -1763,11 +1955,20 @@ impl<'a> Session<'a> {
         self.last_keepalive_at = None;
         self.set_phase(ConnectionPhase::RelayConnecting { relay_addr, reason });
         if previous_direct {
-            self.log(LogLevel::Warn, "对端已切换至 TURN 中继，本端放弃直连并同步切换");
+            self.log(
+                LogLevel::Warn,
+                t!(
+                    "对端已切换至 TURN 中继，本端放弃直连并同步切换",
+                    "The peer switched to the TURN relay; abandoning direct and following"
+                ),
+            );
         } else {
             self.log(
                 LogLevel::Warn,
-                format!("TURN 中继会话已分配：{relay_addr}，正在绑定中继端点..."),
+                tf!(
+                    "TURN 中继会话已分配：{relay_addr}，正在绑定中继端点...",
+                    "TURN relay session allocated: {relay_addr}; binding relay endpoint..."
+                ),
             );
         }
     }
@@ -1822,7 +2023,13 @@ impl<'a> Session<'a> {
                                         self.mark_relay_connected().await;
                                     } else if !self.relay_wait_logged {
                                         self.relay_wait_logged = true;
-                                        self.log(LogLevel::Info, "中继端点已绑定，等待对端完成绑定...");
+                                        self.log(
+                                            LogLevel::Info,
+                                            t!(
+                                                "中继端点已绑定，等待对端完成绑定...",
+                                                "Relay endpoint bound; waiting for the peer to bind..."
+                                            ),
+                                        );
                                     }
                                 }
                                 return;
@@ -1983,11 +2190,14 @@ impl<'a> Session<'a> {
             rtt_ms,
         });
         let rtt_text = rtt_ms
-            .map(|r| format!("，RTT {} ms", r))
+            .map(|r| tf!("，RTT {} ms", ", RTT {} ms", r))
             .unwrap_or_default();
         self.log(
             LogLevel::Success,
-            format!("UDP 打洞成功：与 {peer_name} 建立 P2P 直连（对端映射 {src}{rtt_text}）"),
+            tf!(
+                "UDP 打洞成功：与 {peer_name} 建立 P2P 直连（对端映射 {src}{rtt_text}）",
+                "UDP punching succeeded: P2P direct connection to {peer_name} (peer mapping {src}{rtt_text})"
+            ),
         );
         self.on_path_connected().await;
     }
@@ -2014,11 +2224,20 @@ impl<'a> Session<'a> {
         });
         self.log(
             LogLevel::Warn,
-            format!("TURN 中继兜底已生效：流量经 {} 转发（{}）", alloc.relay_addr, reason.short_zh()),
+            tf!(
+                "TURN 中继兜底已生效：流量经 {} 转发（{}）",
+                "TURN relay fallback active: traffic forwarded via {} ({})",
+                alloc.relay_addr,
+                reason.short()
+            ),
         );
         self.log(
             LogLevel::Success,
-            format!("中继链路已连通。回退原因：{}", reason.label_zh()),
+            tf!(
+                "中继链路已连通。回退原因：{}",
+                "Relay path connected. Fallback reason: {}",
+                reason.label()
+            ),
         );
         self.on_path_connected().await;
     }
@@ -2039,14 +2258,26 @@ impl<'a> Session<'a> {
                     0,
                     0.0,
                     self.path,
-                    Some("连接已建立，正在等待对方确认接收文件".into()),
+                    Some(
+                        t!(
+                            "连接已建立，正在等待对方确认接收文件",
+                            "Connection established; waiting for the peer to accept the file"
+                        )
+                        .into(),
+                    ),
                 ));
                 need_offer = true;
             }
         }
         if let Some(s) = offer_snap {
             self.events.emit(CoreEvent::Transfer(s));
-            self.log(LogLevel::Info, "已发送文件传输请求，等待对方确认...");
+            self.log(
+                LogLevel::Info,
+                t!(
+                    "已发送文件传输请求，等待对方确认...",
+                    "File transfer request sent; waiting for approval..."
+                ),
+            );
         }
         if need_offer {
             self.send_offer().await;
@@ -2096,10 +2327,20 @@ impl<'a> Session<'a> {
         let had_active = self.active_outgoing() || self.active_incoming();
 
         if self.active_outgoing() {
-            self.abort_outgoing(TransferState::Failed, "对端已离开，传输中断", false).await;
+            self.abort_outgoing(
+                TransferState::Failed,
+                t!("对端已离开，传输中断", "Peer left; transfer interrupted"),
+                false,
+            )
+            .await;
         }
         if self.active_incoming() {
-            self.abort_incoming(TransferState::Failed, "对端已离开，传输中断", false).await;
+            self.abort_incoming(
+                TransferState::Failed,
+                t!("对端已离开，传输中断", "Peer left; transfer interrupted"),
+                false,
+            )
+            .await;
         }
         self.reset_peer_state();
 
@@ -2111,7 +2352,13 @@ impl<'a> Session<'a> {
             self.reset_room_state();
             self.events.emit(CoreEvent::Room(RoomStatus::None));
             self.set_phase(ConnectionPhase::Idle);
-            self.log(LogLevel::Warn, format!("对端 {left_peer} 已离开，本次传输已终止"));
+            self.log(
+                LogLevel::Warn,
+                tf!(
+                    "对端 {left_peer} 已离开，本次传输已终止",
+                    "Peer {left_peer} left; transfer terminated"
+                ),
+            );
             return;
         }
 
@@ -2126,7 +2373,10 @@ impl<'a> Session<'a> {
                         self.set_phase(ConnectionPhase::WaitingForPeer { room });
                         self.log(
                             LogLevel::Warn,
-                            format!("对端 {left_peer} 已离开，剩余 {skipped} 个待发送文件已取消"),
+                            tf!(
+                                "对端 {left_peer} 已离开，剩余 {skipped} 个待发送文件已取消",
+                                "Peer {left_peer} left; the remaining {skipped} queued file(s) were canceled"
+                            ),
                         );
                         return;
                     }
@@ -2142,12 +2392,21 @@ impl<'a> Session<'a> {
                             0,
                             0.0,
                             None,
-                            Some("对端已离开，等待新节点加入房间".into()),
+                            Some(
+                                t!(
+                                    "对端已离开，等待新节点加入房间",
+                                    "Peer left; waiting for a new peer to join the room"
+                                )
+                                .into(),
+                            ),
                         )));
                     }
                     self.log(
                         LogLevel::Warn,
-                        format!("对端 {left_peer} 已离开，房间 {room} 继续等待新节点加入"),
+                        tf!(
+                            "对端 {left_peer} 已离开，房间 {room} 继续等待新节点加入",
+                            "Peer {left_peer} left; room {room} keeps waiting for a new peer"
+                        ),
                     );
                 }
             }
@@ -2155,7 +2414,13 @@ impl<'a> Session<'a> {
                 self.reset_room_state();
                 self.events.emit(CoreEvent::Room(RoomStatus::None));
                 self.set_phase(ConnectionPhase::Idle);
-                self.log(LogLevel::Warn, format!("房主 {left_peer} 已关闭房间"));
+                self.log(
+                    LogLevel::Warn,
+                    tf!(
+                        "房主 {left_peer} 已关闭房间",
+                        "Host {left_peer} closed the room"
+                    ),
+                );
             }
         }
     }
@@ -2163,12 +2428,22 @@ impl<'a> Session<'a> {
     async fn leave_room(&mut self) {
         let had_room = self.room.is_some();
         if self.active_outgoing() {
-            self.abort_outgoing(TransferState::Canceled, "已离开房间，传输取消", false).await;
+            self.abort_outgoing(
+                TransferState::Canceled,
+                t!("已离开房间，传输取消", "Left the room; transfer canceled"),
+                false,
+            )
+            .await;
         } else {
             self.outgoing = None;
         }
         if self.active_incoming() {
-            self.abort_incoming(TransferState::Canceled, "已离开房间，传输取消", false).await;
+            self.abort_incoming(
+                TransferState::Canceled,
+                t!("已离开房间，传输取消", "Left the room; transfer canceled"),
+                false,
+            )
+            .await;
         } else {
             self.incoming = None;
         }
@@ -2179,7 +2454,7 @@ impl<'a> Session<'a> {
         self.events.emit(CoreEvent::Room(RoomStatus::None));
         self.set_phase(ConnectionPhase::Idle);
         if had_room {
-            self.log(LogLevel::Info, "已离开房间");
+            self.log(LogLevel::Info, t!("已离开房间", "Left the room"));
         }
     }
 
@@ -2197,12 +2472,22 @@ impl<'a> Session<'a> {
 
     async fn cancel_transfer(&mut self) {
         if self.active_outgoing() {
-            self.abort_outgoing(TransferState::Canceled, "已取消发送", true).await;
-            self.abandon_batch("发送已取消");
+            self.abort_outgoing(
+                TransferState::Canceled,
+                t!("已取消发送", "Send canceled"),
+                true,
+            )
+            .await;
+            self.abandon_batch(t!("发送已取消", "Send canceled"));
             return;
         }
         if self.active_incoming() {
-            self.abort_incoming(TransferState::Canceled, "已取消接收", true).await;
+            self.abort_incoming(
+                TransferState::Canceled,
+                t!("已取消接收", "Receive canceled"),
+                true,
+            )
+            .await;
         }
     }
 
@@ -2217,7 +2502,12 @@ impl<'a> Session<'a> {
         self.events.emit(CoreEvent::History(hist));
         self.log(
             LogLevel::Warn,
-            format!("发送已终止（{}）：{} — {message}", state.label_zh(), out.name),
+            tf!(
+                "发送已终止（{}）：{} — {message}",
+                "Send terminated ({}): {} — {message}",
+                state.label(),
+                out.name
+            ),
         );
         if notify_peer {
             self.send_control(&ControlMsg::Cancel {
@@ -2259,7 +2549,12 @@ impl<'a> Session<'a> {
         self.events.emit(CoreEvent::History(hist));
         self.log(
             LogLevel::Warn,
-            format!("接收已终止（{}）：{} — {message}", state.label_zh(), inc.name),
+            tf!(
+                "接收已终止（{}）：{} — {message}",
+                "Receive terminated ({}): {} — {message}",
+                state.label(),
+                inc.name
+            ),
         );
         if notify_peer {
             self.send_control(&ControlMsg::Cancel {
@@ -2313,7 +2608,10 @@ impl<'a> Session<'a> {
             let chunk = match out.read_chunk(seq) {
                 Ok(c) => c,
                 Err(e) => {
-                    self.error(format!("读取文件分块失败：{e}"));
+                    self.error(tf!(
+                        "读取文件分块失败：{e}",
+                        "Failed to read file chunk: {e}"
+                    ));
                     continue;
                 }
             };
@@ -2362,7 +2660,7 @@ impl<'a> Session<'a> {
                         0.0,
                         self.path,
                         Some(path.clone()),
-                        Some("已接受，正在接收数据块".into()),
+                        Some(t!("已接受，正在接收数据块", "Accepted; receiving chunks").into()),
                     )
                 });
                 if let Some(s) = snap {
@@ -2375,7 +2673,11 @@ impl<'a> Session<'a> {
                     .unwrap_or_default();
                 self.log(
                     LogLevel::Success,
-                    format!("已接受文件 {name}，保存到 {}", path.display()),
+                    tf!(
+                        "已接受文件 {name}，保存到 {}",
+                        "Accepted file {name}, saving to {}",
+                        path.display()
+                    ),
                 );
                 self.send_control(&ControlMsg::FileAccept { transfer_id }).await;
                 if self.accept_rest
@@ -2405,16 +2707,25 @@ impl<'a> Session<'a> {
                         0.0,
                         self.path,
                         None,
-                        Some(format!("无法创建接收文件：{e}")),
+                        Some(tf!(
+                            "无法创建接收文件：{e}",
+                            "Failed to create incoming file: {e}"
+                        )),
                     );
                     inc.stage = IncomingStage::Done;
                     (inc.name, snap)
                 };
                 self.events.emit(CoreEvent::Transfer(snap));
-                self.error(format!("无法创建接收文件（{name}）：{e}"));
+                self.error(tf!(
+                    "无法创建接收文件（{name}）：{e}",
+                    "Failed to create incoming file ({name}): {e}"
+                ));
                 self.send_control(&ControlMsg::FileReject {
                     transfer_id,
-                    reason: format!("接收端无法创建文件：{e}"),
+                    reason: tf!(
+                        "接收端无法创建文件：{e}",
+                        "Receiver cannot create the file: {e}"
+                    ),
                 })
                 .await;
             }
@@ -2443,15 +2754,35 @@ impl<'a> Session<'a> {
             0.0,
             path,
             None,
-            Some("已拒绝对方的文件传输请求".into()),
+            Some(
+                t!(
+                    "已拒绝对方的文件传输请求",
+                    "Rejected the peer's file transfer request"
+                )
+                .into(),
+            ),
         );
-        let hist = recv_history(&inc, TransferState::Rejected, path, &peer_name, None, Some("用户拒绝".into()));
+        let hist = recv_history(
+            &inc,
+            TransferState::Rejected,
+            path,
+            &peer_name,
+            None,
+            Some(t!("用户拒绝", "User rejected").into()),
+        );
         self.events.emit(CoreEvent::Transfer(snap));
         self.events.emit(CoreEvent::History(hist));
-        self.log(LogLevel::Info, format!("已拒绝接收文件 {}", inc.name));
+        self.log(
+            LogLevel::Info,
+            tf!(
+                "已拒绝接收文件 {}",
+                "Rejected incoming file {}",
+                inc.name
+            ),
+        );
         self.send_control(&ControlMsg::FileReject {
             transfer_id,
-            reason: "对方拒绝接收".into(),
+            reason: t!("对方拒绝接收", "Rejected by peer").into(),
         })
         .await;
     }
@@ -2475,7 +2806,7 @@ impl<'a> Session<'a> {
         if self.rejected_offers.contains(&transfer_id) {
             self.send_control(&ControlMsg::FileReject {
                 transfer_id,
-                reason: "对方拒绝接收".into(),
+                reason: t!("对方拒绝接收", "Rejected by peer").into(),
             })
             .await;
             return;
@@ -2523,7 +2854,11 @@ impl<'a> Session<'a> {
             ) {
                 self.send_control(&ControlMsg::FileReject {
                     transfer_id,
-                    reason: "接收端正在处理另一个传输".into(),
+                    reason: t!(
+                        "接收端正在处理另一个传输",
+                        "Receiver is busy with another transfer"
+                    )
+                    .into(),
                 })
                 .await;
                 return;
@@ -2549,10 +2884,16 @@ impl<'a> Session<'a> {
             && batch_index >= 1
             && batch_index <= batch_total;
         if !valid {
-            self.log(LogLevel::Warn, "收到元数据非法的文件请求，已拒绝");
+            self.log(
+                LogLevel::Warn,
+                t!(
+                    "收到元数据非法的文件请求，已拒绝",
+                    "Rejected a file request with invalid metadata"
+                ),
+            );
             self.send_control(&ControlMsg::FileReject {
                 transfer_id,
-                reason: "文件元数据非法".into(),
+                reason: t!("文件元数据非法", "Invalid file metadata").into(),
             })
             .await;
             return;
@@ -2578,7 +2919,10 @@ impl<'a> Session<'a> {
                     _ => {
                         self.log(
                             LogLevel::Warn,
-                            "对端的分段校验信息不一致，回退为整文件校验",
+                            t!(
+                                "对端的分段校验信息不一致，回退为整文件校验",
+                                "Peer segment verification info is inconsistent; falling back to whole-file verification"
+                            ),
                         );
                         None
                     }
@@ -2601,7 +2945,7 @@ impl<'a> Session<'a> {
         let peer_name = self.peer_name();
         let path = self.path;
         let batch_note = if batch_total > 1 {
-            format!(" · 第 {batch_index}/{batch_total} 个文件")
+            tf!(" · 第 {batch_index}/{batch_total} 个文件", " · file {batch_index}/{batch_total}")
         } else {
             String::new()
         };
@@ -2612,8 +2956,9 @@ impl<'a> Session<'a> {
             0.0,
             path,
             None,
-            Some(format!(
+            Some(tf!(
                 "{peer_name} 请求发送 {}（{}{batch_note}），等待你的确认",
+                "{peer_name} wants to send {} ({}{batch_note}); waiting for your approval",
                 name,
                 format_bytes(size)
             )),
@@ -2622,8 +2967,9 @@ impl<'a> Session<'a> {
         self.events.emit(CoreEvent::Transfer(snap));
         self.log(
             LogLevel::Info,
-            format!(
+            tf!(
                 "收到来自 {peer_name} 的文件请求：{name}（{}{batch_note}）",
+                "File request from {peer_name}: {name} ({}{batch_note})",
                 format_bytes(size)
             ),
         );
@@ -2697,7 +3043,10 @@ impl<'a> Session<'a> {
                             complete = inc.is_complete();
                         }
                     }
-                    Err(e) => store_error = Some(format!("写入接收文件失败：{e}")),
+                    Err(e) => {
+                        store_error =
+                            Some(tf!("写入接收文件失败：{e}", "Failed to write incoming file: {e}"))
+                    }
                 }
             }
         }
@@ -2712,7 +3061,10 @@ impl<'a> Session<'a> {
                     } else {
                         self.log(
                             LogLevel::Warn,
-                            format!("[测试] 已人为破坏分段 {segment} 的首个字节"),
+                            tf!(
+                                "[测试] 已人为破坏分段 {segment} 的首个字节",
+                                "[test] deliberately corrupted the first byte of segment {segment}"
+                            ),
                         );
                     }
                 }
@@ -2791,11 +3143,17 @@ impl<'a> Session<'a> {
             }
             let name = inc.name.clone();
             match result {
-                Err(e) => failure = Some(format!("校验分段失败：{e}")),
+                Err(e) => {
+                    failure = Some(tf!(
+                        "校验分段失败：{e}",
+                        "Segment verification failed: {e}"
+                    ))
+                }
                 Ok(ok) => match inc.apply_segment_result(segment, ok, MAX_SEGMENT_REPAIRS) {
                     Err(()) => {
-                        failure = Some(format!(
-                            "分段 {segment} 连续校验失败，已超过 {MAX_SEGMENT_REPAIRS} 次修复上限"
+                        failure = Some(tf!(
+                            "分段 {segment} 连续校验失败，已超过 {MAX_SEGMENT_REPAIRS} 次修复上限",
+                            "Segment {segment} repeatedly failed verification; exceeded the repair limit of {MAX_SEGMENT_REPAIRS}"
                         ))
                     }
                     Ok(()) => {
@@ -2817,7 +3175,10 @@ impl<'a> Session<'a> {
         if let Some(segment) = repair {
             self.log(
                 LogLevel::Warn,
-                format!("{file_name} 的分段 {segment} 校验失败，正在请求对端重传该分段"),
+                tf!(
+                    "{file_name} 的分段 {segment} 校验失败，正在请求对端重传该分段",
+                    "Segment {segment} of {file_name} failed verification; requesting retransmission"
+                ),
             );
             self.send_repair_request(&[segment]).await;
             // Retransmitted chunks arrive through `handle_data`, which pumps
@@ -2873,15 +3234,32 @@ impl<'a> Session<'a> {
         let segment_count = inc.segment_plan.map(|p| p.count).unwrap_or(0);
 
         let (ok, message) = if let Some(e) = sync_error {
-            (false, format!("写入磁盘失败：{e}"))
+            (false, tf!("写入磁盘失败：{e}", "Failed to write to disk: {e}"))
         } else if !size_ok {
-            (false, "文件大小与请求不一致".to_string())
+            (
+                false,
+                t!(
+                    "文件大小与请求不一致",
+                    "File size does not match the request"
+                )
+                .to_string(),
+            )
         } else if !root_ok {
-            (false, "分段摘要与请求中的 Merkle 根不一致".to_string())
+            (
+                false,
+                t!(
+                    "分段摘要与请求中的 Merkle 根不一致",
+                    "Segment digests do not match the Merkle root in the request"
+                )
+                .to_string(),
+            )
         } else {
             (
                 true,
-                format!("BLAKE3 分段校验通过（{segment_count} 段，边收边校验）"),
+                tf!(
+                    "BLAKE3 分段校验通过（{segment_count} 段，边收边校验）",
+                    "BLAKE3 segment verification passed ({segment_count} segments, verified while receiving)"
+                ),
             )
         };
 
@@ -2912,13 +3290,17 @@ impl<'a> Session<'a> {
         if ok {
             self.log(
                 LogLevel::Success,
-                format!(
+                tf!(
                     "文件接收完成并通过 BLAKE3 分段校验：{file_name} → {}",
+                    "File received and BLAKE3 segment verification passed: {file_name} → {}",
                     save_path.map(|p| p.display().to_string()).unwrap_or_default()
                 ),
             );
         } else {
-            self.error(format!("文件 {file_name} 校验失败，已删除损坏文件：{message}"));
+            self.error(tf!(
+                "文件 {file_name} 校验失败，已删除损坏文件：{message}",
+                "Verification failed for {file_name}; corrupted file deleted: {message}"
+            ));
         }
         self.send_control(&ControlMsg::TransferResult {
             transfer_id,
@@ -2940,17 +3322,33 @@ impl<'a> Session<'a> {
             0.0,
             path,
             saved_to,
-            Some("全部数据块已接收，正在校验 BLAKE3...".into()),
+            Some(
+                t!(
+                    "全部数据块已接收，正在校验 BLAKE3...",
+                    "All chunks received; verifying BLAKE3..."
+                )
+                .into(),
+            ),
         );
         self.events.emit(CoreEvent::Transfer(snap));
-        self.log(LogLevel::Info, format!("文件 {} 数据接收完毕，正在校验完整性...", inc.name));
+        self.log(
+            LogLevel::Info,
+            tf!(
+                "文件 {} 数据接收完毕，正在校验完整性...",
+                "All data for {} received; verifying integrity...",
+                inc.name
+            ),
+        );
 
         // Verify on a background thread: hashing a multi-gigabyte download
         // takes minutes and must not freeze the event loop.
         let transfer_id = inc.transfer_id;
         let Some((file_path, expected_hash, expected_size)) = inc.begin_verify_with_expectation()
         else {
-            self.error("校验文件失败：传输状态异常");
+            self.error(t!(
+                "校验文件失败：传输状态异常",
+                "File verification failed: unexpected transfer state"
+            ));
             return;
         };
         // Keep the transfer visible as "verifying" while the hash runs.
@@ -3006,8 +3404,9 @@ impl<'a> Session<'a> {
                 self.events.emit(CoreEvent::History(hist));
                 self.log(
                     LogLevel::Success,
-                    format!(
+                    tf!(
                         "文件接收完成并通过 BLAKE3 校验：{} → {}",
+                        "File received and BLAKE3 verification passed: {} → {}",
                         file_name,
                         save_path.map(|p| p.display().to_string()).unwrap_or_default()
                     ),
@@ -3034,7 +3433,10 @@ impl<'a> Session<'a> {
                 let file_name = inc.name.clone();
                 self.events.emit(CoreEvent::Transfer(snap));
                 self.events.emit(CoreEvent::History(hist));
-                self.error(format!("文件 {file_name} 校验失败，已删除损坏文件：{message}"));
+                self.error(tf!(
+                    "文件 {file_name} 校验失败，已删除损坏文件：{message}",
+                    "Verification failed for {file_name}; corrupted file deleted: {message}"
+                ));
                 inc.stage = IncomingStage::ResultPending {
                     next_send_at: now + Duration::from_millis(450),
                     deadline: now + Duration::from_secs(6),
@@ -3050,7 +3452,7 @@ impl<'a> Session<'a> {
                 .await;
             }
             Err(e) => {
-                let message = format!("校验文件失败：{e}");
+                let message = tf!("校验文件失败：{e}", "File verification failed: {e}");
                 self.error(message.clone());
                 self.send_control(&ControlMsg::TransferResult {
                     transfer_id,
@@ -3109,9 +3511,22 @@ impl<'a> Session<'a> {
                                 0,
                                 0.0,
                                 path,
-                                Some("空文件已确认，等待接收端校验...".into()),
+                                Some(
+                                    t!(
+                                        "空文件已确认，等待接收端校验...",
+                                        "Empty file accepted; waiting for receiver verification..."
+                                    )
+                                    .into(),
+                                ),
                             ));
-                            log_msg = Some((LogLevel::Info, "对方已接受（空文件），等待校验结果".into()));
+                            log_msg = Some((
+                                LogLevel::Info,
+                                t!(
+                                    "对方已接受（空文件），等待校验结果",
+                                    "Peer accepted the empty file; waiting for verification result"
+                                )
+                                .into(),
+                            ));
                             is_empty = true;
                         } else {
                             out.begin_streaming();
@@ -3121,9 +3536,22 @@ impl<'a> Session<'a> {
                                 0,
                                 0.0,
                                 path,
-                                Some("对端已接受，开始发送数据块".into()),
+                                Some(
+                                    t!(
+                                        "对端已接受，开始发送数据块",
+                                        "Peer accepted; sending chunks"
+                                    )
+                                    .into(),
+                                ),
                             ));
-                            log_msg = Some((LogLevel::Success, format!("对方已接受文件 {}，开始发送...", out.name)));
+                            log_msg = Some((
+                                LogLevel::Success,
+                                tf!(
+                                    "对方已接受文件 {}，开始发送...",
+                                    "Peer accepted file {}; sending...",
+                                    out.name
+                                ),
+                            ));
                         }
                     }
                 }
@@ -3143,7 +3571,7 @@ impl<'a> Session<'a> {
                 if should {
                     self.abort_outgoing(
                         TransferState::Rejected,
-                        &format!("对方拒绝接收：{reason}"),
+                        &tf!("对方拒绝接收：{reason}", "Rejected by peer: {reason}"),
                         false,
                     )
                     .await;
@@ -3185,9 +3613,14 @@ impl<'a> Session<'a> {
                         log = Some((
                             if ok { LogLevel::Success } else { LogLevel::Error },
                             if ok {
-                                format!("文件发送完成，对方 BLAKE3 校验通过：{}（{}）", out.name, format_bytes(out.size))
+                                tf!(
+                                    "文件发送完成，对方 BLAKE3 校验通过：{}（{}）",
+                                    "File sent; peer BLAKE3 verification passed: {} ({})",
+                                    out.name,
+                                    format_bytes(out.size)
+                                )
                             } else {
-                                format!("对方校验失败：{message}")
+                                tf!("对方校验失败：{message}", "Peer verification failed: {message}")
                             },
                         ));
                         clear = true;
@@ -3220,7 +3653,10 @@ impl<'a> Session<'a> {
                 if next_in_batch {
                     self.advance_batch().await;
                 } else if stop_batch {
-                    self.abandon_batch("当前文件校验/发送失败");
+                    self.abandon_batch(t!(
+                        "当前文件校验/发送失败",
+                        "Current file verification/send failed"
+                    ));
                 }
             }
             ControlMsg::TransferAck { transfer_id } => {
@@ -3234,17 +3670,20 @@ impl<'a> Session<'a> {
                 if self.active_outgoing() && self.outgoing.as_ref().is_some_and(|o| o.transfer_id == transfer_id) {
                     self.abort_outgoing(
                         TransferState::Canceled,
-                        &format!("对方取消传输：{reason}"),
+                        &tf!("对方取消传输：{reason}", "Canceled by peer: {reason}"),
                         false,
                     )
                     .await;
-                    self.abandon_batch("对方取消了传输");
+                    self.abandon_batch(t!(
+                        "对方取消了传输",
+                        "The peer canceled the transfer"
+                    ));
                     return;
                 }
                 if self.incoming.as_ref().is_some_and(|i| i.transfer_id == transfer_id) && self.active_incoming() {
                     self.abort_incoming(
                         TransferState::Canceled,
-                        &format!("对方取消传输：{reason}"),
+                        &tf!("对方取消传输：{reason}", "Canceled by peer: {reason}"),
                         false,
                     )
                     .await;
@@ -3339,11 +3778,19 @@ impl<'a> Session<'a> {
                         out.size,
                         0.0,
                         path,
-                        Some(format!("对端请求重传 {} 个损坏分段", valid.len())),
+                        Some(tf!(
+                            "对端请求重传 {} 个损坏分段",
+                            "Peer requested retransmission of {} corrupted segment(s)",
+                            valid.len()
+                        )),
                     ));
                     log_msg = Some((
                         LogLevel::Warn,
-                        format!("对端校验发现损坏分段，正在重传 {} 个分段", valid.len()),
+                        tf!(
+                            "对端校验发现损坏分段，正在重传 {} 个分段",
+                            "Peer verification found corrupted segments; retransmitting {} segment(s)",
+                            valid.len()
+                        ),
                     ));
                 }
                 if let Some(s) = emit {
@@ -3382,7 +3829,13 @@ impl<'a> Session<'a> {
         // Only enforce the timeout once the server proved it speaks the
         // heartbeat protocol; older servers are simply not checked.
         if self.pong_seen && now.duration_since(self.last_pong_at) >= SIGNALING_PONG_TIMEOUT {
-            self.fatal = Some("信令心跳超时，连接可能已断开".into());
+            self.fatal = Some(
+                t!(
+                    "信令心跳超时，连接可能已断开",
+                    "Signaling heartbeat timed out; the connection may be down"
+                )
+                .into(),
+            );
         }
     }
 
@@ -3392,13 +3845,25 @@ impl<'a> Session<'a> {
         match self.phase.clone() {
             ConnectionPhase::ExchangingCandidates => {
                 if self.candidates_deadline.is_some_and(|d| now >= d) {
-                    self.log(LogLevel::Warn, "等待对端候选地址超时");
+                    self.log(
+                        LogLevel::Warn,
+                        t!(
+                            "等待对端候选地址超时",
+                            "Timed out waiting for peer candidate addresses"
+                        ),
+                    );
                     self.request_relay(RelayReason::PunchTimeout).await;
                 }
             }
             ConnectionPhase::Punching => {
                 if self.direct_deadline.is_some_and(|d| now >= d) {
-                    self.log(LogLevel::Warn, "UDP 打洞超时，未收到对端确认");
+                    self.log(
+                        LogLevel::Warn,
+                        t!(
+                            "UDP 打洞超时，未收到对端确认",
+                            "UDP punching timed out without peer confirmation"
+                        ),
+                    );
                     self.request_relay(RelayReason::PunchTimeout).await;
                 } else {
                     self.tick_punch().await;
@@ -3406,7 +3871,11 @@ impl<'a> Session<'a> {
             }
             ConnectionPhase::RelayRequested { .. } => {
                 if self.relay_req_deadline.is_some_and(|d| now >= d) {
-                    self.fail_connection("申请 TURN 中继超时，服务器未返回中继地址").await;
+                    self.fail_connection(t!(
+                        "申请 TURN 中继超时，服务器未返回中继地址",
+                        "TURN relay request timed out; the server returned no relay address"
+                    ))
+                    .await;
                 } else if self
                     .last_relay_req_at
                     .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(1200))
@@ -3419,7 +3888,11 @@ impl<'a> Session<'a> {
             }
             ConnectionPhase::RelayConnecting { .. } => {
                 if self.relay_bind_deadline.is_some_and(|d| now >= d) {
-                    self.fail_connection("TURN 中继连接超时，无法通过中继与对端会合").await;
+                    self.fail_connection(t!(
+                        "TURN 中继连接超时，无法通过中继与对端会合",
+                        "TURN relay connection timed out; could not meet the peer via relay"
+                    ))
+                    .await;
                 } else if self
                     .last_relay_bind_at
                     .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(160))
@@ -3458,8 +3931,19 @@ impl<'a> Session<'a> {
             match t {
                 SendTick::OfferReady => self.send_offer().await,
                 SendTick::OfferTimeout => {
-                    self.abort_outgoing(TransferState::Failed, "等待对方接收文件超时", true).await;
-                    self.abandon_batch("等待对方接收文件超时");
+                    self.abort_outgoing(
+                        TransferState::Failed,
+                        t!(
+                            "等待对方接收文件超时",
+                            "Timed out waiting for the peer to accept the file"
+                        ),
+                        true,
+                    )
+                    .await;
+                    self.abandon_batch(t!(
+                        "等待对方接收文件超时",
+                        "Timed out waiting for the peer to accept the file"
+                    ));
                 }
                 SendTick::Chunks(seqs) => self.send_chunks(seqs).await,
                 SendTick::RepairDone => {
@@ -3470,13 +3954,25 @@ impl<'a> Session<'a> {
                             out.size,
                             0.0,
                             self.path,
-                            Some("损坏分段已重传完毕，等待接收端校验...".into()),
+                            Some(
+                                t!(
+                                    "损坏分段已重传完毕，等待接收端校验...",
+                                    "Corrupted segments retransmitted; waiting for receiver verification..."
+                                )
+                                .into(),
+                            ),
                         )
                     });
                     if let Some(s) = snap {
                         self.events.emit(CoreEvent::Transfer(s));
                     }
-                    self.log(LogLevel::Info, "损坏分段已重传完毕，等待接收端校验结果");
+                    self.log(
+                        LogLevel::Info,
+                        t!(
+                            "损坏分段已重传完毕，等待接收端校验结果",
+                            "Corrupted segments retransmitted; waiting for receiver verification result"
+                        ),
+                    );
                 }
                 SendTick::AllAcked(size) => {
                     let snap = self.outgoing.as_ref().map(|out| {
@@ -3486,17 +3982,40 @@ impl<'a> Session<'a> {
                             size,
                             0.0,
                             self.path,
-                            Some("全部数据块已确认，等待接收端 BLAKE3 校验...".into()),
+                            Some(
+                                t!(
+                                    "全部数据块已确认，等待接收端 BLAKE3 校验...",
+                                    "All chunks acknowledged; waiting for receiver BLAKE3 verification..."
+                                )
+                                .into(),
+                            ),
                         )
                     });
                     if let Some(s) = snap {
                         self.events.emit(CoreEvent::Transfer(s));
                     }
-                    self.log(LogLevel::Info, "文件数据已全部送达，等待接收端校验");
+                    self.log(
+                        LogLevel::Info,
+                        t!(
+                            "文件数据已全部送达，等待接收端校验",
+                            "All file data delivered; waiting for receiver verification"
+                        ),
+                    );
                 }
                 SendTick::ResultTimeout => {
-                    self.abort_outgoing(TransferState::Failed, "等待接收端校验结果超时", false).await;
-                    self.abandon_batch("等待接收端校验结果超时");
+                    self.abort_outgoing(
+                        TransferState::Failed,
+                        t!(
+                            "等待接收端校验结果超时",
+                            "Timed out waiting for receiver verification result"
+                        ),
+                        false,
+                    )
+                    .await;
+                    self.abandon_batch(t!(
+                        "等待接收端校验结果超时",
+                        "Timed out waiting for receiver verification result"
+                    ));
                 }
                 SendTick::Progress { bytes, speed } => {
                     let snap = self.outgoing.as_ref().map(|out| {
@@ -3506,7 +4025,7 @@ impl<'a> Session<'a> {
                             bytes,
                             speed,
                             self.path,
-                            Some("正在发送数据块".into()),
+                            Some(t!("正在发送数据块", "Sending chunks").into()),
                         )
                     });
                     if let Some(s) = snap {
@@ -3534,7 +4053,7 @@ impl<'a> Session<'a> {
                             speed,
                             path,
                             inc.save_path().map(|p| p.to_path_buf()),
-                            Some("正在接收数据块".into()),
+                            Some(t!("正在接收数据块", "Receiving chunks").into()),
                         )
                     });
                     if let Some(s) = snap {

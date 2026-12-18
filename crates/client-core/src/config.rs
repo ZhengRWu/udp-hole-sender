@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::{self, Lang};
+
 pub const DEFAULT_SERVER_URL: &str = "ws://127.0.0.1:9700/ws";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +23,9 @@ pub struct PersistedConfig {
     /// default (`<cwd>/received`) or the `--download-dir` argument.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub download_dir: Option<PathBuf>,
+    /// UI language chosen in the client. `None` keeps the default (Chinese).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub language: Option<Lang>,
 }
 
 impl Default for PersistedConfig {
@@ -28,6 +33,7 @@ impl Default for PersistedConfig {
         Self {
             server_url: default_server_url(),
             download_dir: None,
+            language: None,
         }
     }
 }
@@ -71,7 +77,13 @@ pub fn load() -> PersistedConfig {
 /// Save the configuration, creating the directory if needed. Returns the path written.
 pub fn save(cfg: &PersistedConfig) -> io::Result<PathBuf> {
     let path = config_path().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::NotFound, "无法确定配置目录（APPDATA/HOME 均未设置）")
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            i18n::tr(
+                "无法确定配置目录（APPDATA/HOME 均未设置）",
+                "Cannot determine config directory (APPDATA/HOME not set)",
+            ),
+        )
     })?;
     save_to(&path, cfg)?;
     Ok(path)
@@ -162,10 +174,18 @@ fn valid_authority(authority: &str) -> bool {
 pub fn normalize_server_url(input: &str) -> Result<String, String> {
     let raw = input.trim();
     if raw.is_empty() {
-        return Err("请填写信令服务器地址".into());
+        return Err(i18n::tr(
+            "请填写信令服务器地址",
+            "Please enter the signaling server address",
+        )
+        .into());
     }
     if raw.chars().any(|c| c.is_whitespace()) {
-        return Err("服务器地址不能包含空格".into());
+        return Err(i18n::tr(
+            "服务器地址不能包含空格",
+            "The server address must not contain spaces",
+        )
+        .into());
     }
     let lower = raw.to_ascii_lowercase();
     let (scheme, rest) = if lower.starts_with("wss://") {
@@ -180,17 +200,29 @@ pub fn normalize_server_url(input: &str) -> Result<String, String> {
         ("ws", raw)
     };
     if rest.is_empty() {
-        return Err("服务器地址缺少主机名".into());
+        return Err(i18n::tr(
+            "服务器地址缺少主机名",
+            "The server address is missing a host name",
+        )
+        .into());
     }
     let (authority, path) = match rest.find('/') {
         Some(idx) => (&rest[..idx], &rest[idx..]),
         None => (rest, ""),
     };
     if authority.is_empty() {
-        return Err("服务器地址缺少主机名".into());
+        return Err(i18n::tr(
+            "服务器地址缺少主机名",
+            "The server address is missing a host name",
+        )
+        .into());
     }
     if !valid_authority(authority) {
-        return Err("服务器地址格式不正确（示例：ws://example.com:9700/ws）".into());
+        return Err(i18n::tr(
+            "服务器地址格式不正确（示例：ws://example.com:9700/ws）",
+            "Invalid server address format (example: ws://example.com:9700/ws)",
+        )
+        .into());
     }
     let path = if path.is_empty() || path == "/" {
         "/ws"
@@ -246,6 +278,7 @@ mod tests {
         let cfg = PersistedConfig {
             server_url: "ws://example.com:9700/ws".into(),
             download_dir: Some(PathBuf::from(r"D:\received")),
+            language: Some(Lang::En),
         };
         save_to(&path, &cfg).unwrap();
         assert_eq!(load_from(&path), Some(cfg.clone()));
@@ -253,6 +286,7 @@ mod tests {
         let cfg2 = PersistedConfig {
             server_url: "ws://127.0.0.1:9701/ws".into(),
             download_dir: None,
+            language: None,
         };
         save_to(&path, &cfg2).unwrap();
         assert_eq!(load_from(&path), Some(cfg2));

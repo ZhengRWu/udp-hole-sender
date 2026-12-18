@@ -730,13 +730,21 @@ pub(crate) fn verify_file(
     let meta_len = std::fs::metadata(save_path)?.len();
     let ok = meta_len == expected_size && actual.eq_ignore_ascii_case(expected_hash);
     let message = if ok {
-        "BLAKE3 校验通过".to_string()
+        crate::i18n::tr("BLAKE3 校验通过", "BLAKE3 verification passed").to_string()
     } else {
-        format!(
-            "BLAKE3 校验失败（期望 {}，实际 {}）",
-            &expected_hash[..expected_hash.len().min(12)],
-            &actual[..actual.len().min(12)]
-        )
+        if crate::i18n::is_zh() {
+            format!(
+                "BLAKE3 校验失败（期望 {}，实际 {}）",
+                &expected_hash[..expected_hash.len().min(12)],
+                &actual[..actual.len().min(12)]
+            )
+        } else {
+            format!(
+                "BLAKE3 verification failed (expected {}, got {})",
+                &expected_hash[..expected_hash.len().min(12)],
+                &actual[..actual.len().min(12)]
+            )
+        }
     };
     if !ok {
         let _ = std::fs::remove_file(save_path);
@@ -750,7 +758,10 @@ pub(crate) fn verify_file(
 pub(crate) fn verify_incoming(incoming: &mut Incoming) -> io::Result<(bool, String)> {
     let old = std::mem::replace(&mut incoming.stage, IncomingStage::Verifying);
     let IncomingStage::Receiving(s) = old else {
-        return Ok((false, "传输状态异常".into()));
+        return Ok((
+            false,
+            crate::i18n::tr("传输状态异常", "Unexpected transfer state").into(),
+        ));
     };
     let save_path = s.save_path.clone();
     // Drop the write handle so the file can be mapped/hashed freely. Data was

@@ -56,6 +56,10 @@ struct Args {
     /// 自动接受收到的文件请求（默认需要在界面中点击“接受并接收”）
     #[arg(long)]
     auto_accept: bool,
+
+    /// 界面语言：zh 或 en；不传则使用上次保存的语言（默认中文）
+    #[arg(long)]
+    lang: Option<String>,
 }
 
 fn main() {
@@ -64,6 +68,13 @@ fn main() {
     // Precedence: explicit --server for this run > address saved from the UI > default.
     // The receive directory follows the same rule: --download-dir > UI-saved > <cwd>/received.
     let saved = config::load();
+    let lang = args
+        .lang
+        .as_deref()
+        .and_then(punch_core::i18n::Lang::parse)
+        .or(saved.language)
+        .unwrap_or_default();
+    punch_core::i18n::set_current(lang);
     let download_dir = args
         .download_dir
         .or_else(|| saved.download_dir.clone())
@@ -78,10 +89,18 @@ fn main() {
         .and_then(|raw| config::normalize_server_url(raw).ok())
         .unwrap_or(saved.server_url);
 
-    let window_title = format!("UDP 打洞文件传输 · {}", args.name);
+    let node_name = if args.name == "节点" && lang == punch_core::i18n::Lang::En {
+        "Node".to_string()
+    } else {
+        args.name
+    };
+    let window_title = format!(
+        "{} · {node_name}",
+        punch_core::i18n::tr("UDP 打洞文件传输", "UDP Hole-Punch File Transfer")
+    );
     let launch = LaunchOptions {
         server_url: initial_server,
-        name: args.name,
+        name: node_name,
         download_dir,
         auto_host: args.auto_host,
         auto_join: args.auto_join,

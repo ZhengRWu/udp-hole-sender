@@ -456,7 +456,10 @@ fn field_visual(kind: FieldKind) -> FieldVisual {
             size: 14.5,
             weight: FontWeight::SEMIBOLD,
             color: TEXT,
-            placeholder: "输入 6 位房间码，如 AB2CD3",
+            placeholder: punch_core::i18n::tr(
+                "输入 6 位房间码，如 AB2CD3",
+                "Enter 6-character room code, e.g. AB2CD3",
+            ),
             placeholder_size: 12.5,
             placeholder_color: TEXT_3,
         },
