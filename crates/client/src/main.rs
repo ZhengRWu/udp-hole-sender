@@ -59,14 +59,18 @@ struct Args {
 
 fn main() {
     let args = Args::parse();
-    let download_dir = args.download_dir.unwrap_or_else(|| {
-        std::env::current_dir()
-            .unwrap_or_else(|_| PathBuf::from("."))
-            .join("received")
-    });
 
     // Precedence: explicit --server for this run > address saved from the UI > default.
+    // The receive directory follows the same rule: --download-dir > UI-saved > <cwd>/received.
     let saved = config::load();
+    let download_dir = args
+        .download_dir
+        .or_else(|| saved.download_dir.clone())
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join("received")
+        });
     let initial_server = args
         .server
         .as_deref()

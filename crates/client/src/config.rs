@@ -17,12 +17,17 @@ pub const DEFAULT_SERVER_URL: &str = "ws://127.0.0.1:9700/ws";
 pub struct PersistedConfig {
     #[serde(default = "default_server_url")]
     pub server_url: String,
+    /// Directory chosen in the UI for received files. `None` means the
+    /// default (`<cwd>/received`) or the `--download-dir` argument.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download_dir: Option<PathBuf>,
 }
 
 impl Default for PersistedConfig {
     fn default() -> Self {
         Self {
             server_url: default_server_url(),
+            download_dir: None,
         }
     }
 }
@@ -240,12 +245,14 @@ mod tests {
         let path = dir.join("config.json");
         let cfg = PersistedConfig {
             server_url: "ws://example.com:9700/ws".into(),
+            download_dir: Some(PathBuf::from(r"D:\received")),
         };
         save_to(&path, &cfg).unwrap();
         assert_eq!(load_from(&path), Some(cfg.clone()));
         // Saving again must replace the existing file (Windows rename edge case).
         let cfg2 = PersistedConfig {
             server_url: "ws://127.0.0.1:9701/ws".into(),
+            download_dir: None,
         };
         save_to(&path, &cfg2).unwrap();
         assert_eq!(load_from(&path), Some(cfg2));

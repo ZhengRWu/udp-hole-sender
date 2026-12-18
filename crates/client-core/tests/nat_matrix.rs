@@ -1424,6 +1424,174 @@ async fn corrupted_segment_is_repaired_without_restarting_the_transfer() {
     server.shutdown();
 }
 
+/// Changing the receive directory at runtime (UI -> SetDownloadDir) must be
+/// honoured by the next accepted incoming file, even when the change happens
+/// after the offer was already received.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn changed_download_dir_is_used_for_incoming_file() {
+    let (server, bound) = start_server().await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let source_path = source_dir.path().join("dir-check.bin");
+    let data: Vec<u8> = (0..40_000u32).map(|i| (i.wrapping_mul(13) % 251) as u8).collect();
+    std::fs::write(&source_path, &data).unwrap();
+
+    let mut host = TestClient::new(&bound.ws_url, "DirHost", None, "0.0.0.0:0".parse().unwrap(), test_config);
+    let mut guest = TestClient::new(
+        &bound.ws_url,
+        "DirGuest",
+        None,
+        "0.0.0.0:0".parse().unwrap(),
+        |cfg: &mut EngineConfig| {
+            test_config(cfg);
+            cfg.auto_accept = false;
+        },
+    );
+    assert!(host.wait_for(Duration::from_secs(12), |c| c.nat_type().is_some()), "{}", host.summary());
+    assert!(guest.wait_for(Duration::from_secs(12), |c| c.nat_type().is_some()), "{}", guest.summary());
+
+    host.send(Command::Host { path: source_path.clone() });
+    assert!(host.wait_for(Duration::from_secs(6), |c| c.room_waiting().is_some()), "{}", host.summary());
+    guest.send(Command::Join { room: host.room_waiting().unwrap() });
+
+    assert!(
+        guest.wait_for(Duration::from_secs(10), |c| c.transfer_reached(Direction::Receive, TransferState::WaitingAccept)),
+        "{}",
+        guest.summary()
+    );
+    let tid = guest
+        .events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            CoreEvent::Transfer(t) if t.direction == Direction::Receive && t.state == TransferState::WaitingAccept => {
+                Some(t.transfer_id)
+            }
+            _ => None,
+        })
+        .unwrap();
+
+    let chosen = tempfile::tempdir().unwrap();
+    let target_dir = chosen.path().join("nested").join("out");
+    guest.send(Command::SetDownloadDir { dir: target_dir.clone() });
+    guest.send(Command::AcceptOffer { transfer_id: tid });
+
+    assert!(
+        guest.wait_for(Duration::from_secs(20), |c| c.transfer_reached(Direction::Receive, TransferState::Completed)),
+        "{}\n{}",
+        guest.summary(),
+        host.summary()
+    );
+    let saved = guest.saved_path().expect("saved path");
+    assert!(
+        saved.starts_with(&target_dir),
+        "file saved to {} instead of chosen dir {}:\n{}",
+        saved.display(),
+        target_dir.display(),
+        guest.summary()
+    );
+    assert_eq!(std::fs::read(&saved).unwrap(), data, "file bytes differ");
+
+    drop(host);
+    drop(guest);
+    server.shutdown();
+}
+
+/// After a transfer finishes both peers stay in the same room and the path
+/// stays up: the receiver can send a file back and the original sender can
+/// send again without leaving/rejoining.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn room_persists_after_transfer_and_both_sides_can_send() {
+    let (server, bound) = start_server().await;
+    let source_dir = tempfile::tempdir().unwrap();
+    let files: Vec<(String, Vec<u8>)> = vec![
+        ("first.bin".into(), (0..60_000u32).map(|i| (i % 239) as u8).collect()),
+        ("reply.bin".into(), (0..80_000u32).map(|i| (i.wrapping_mul(7) % 251) as u8).collect()),
+        ("again.bin".into(), (0..20_000u32).map(|i| (i.wrapping_mul(19) % 241) as u8).collect()),
+    ];
+    let mut paths = Vec::new();
+    for (name, data) in &files {
+        let p = source_dir.path().join(name);
+        std::fs::write(&p, data).unwrap();
+        paths.push(p);
+    }
+    let name_completed = |c: &TestClient, dir: Direction, name: &str| {
+        c.events.iter().any(|e| {
+            matches!(e, CoreEvent::History(h) if h.direction == dir && h.state == TransferState::Completed && h.file_name == name)
+        })
+    };
+
+    let mut host = TestClient::new(&bound.ws_url, "KeepHost", None, "0.0.0.0:0".parse().unwrap(), test_config);
+    let mut guest = TestClient::new(&bound.ws_url, "KeepGuest", None, "0.0.0.0:0".parse().unwrap(), test_config);
+    assert!(host.wait_for(Duration::from_secs(12), |c| c.nat_type().is_some()), "{}", host.summary());
+    assert!(guest.wait_for(Duration::from_secs(12), |c| c.nat_type().is_some()), "{}", guest.summary());
+
+    // Round 1: host -> guest.
+    host.send(Command::HostBatch { paths: vec![paths[0].clone()] });
+    assert!(host.wait_for(Duration::from_secs(6), |c| c.room_waiting().is_some()), "{}", host.summary());
+    let room = host.room_waiting().unwrap();
+    guest.send(Command::Join { room: room.clone() });
+    assert!(
+        guest.wait_for(Duration::from_secs(30), |c| c.transfer_reached(Direction::Receive, TransferState::Completed)),
+        "{}\n{}",
+        guest.summary(),
+        host.summary()
+    );
+    assert!(
+        host.wait_for(Duration::from_secs(20), |c| c.transfer_reached(Direction::Send, TransferState::Completed)),
+        "{}",
+        host.summary()
+    );
+    assert_eq!(std::fs::read(guest.saved_path().unwrap()).unwrap(), files[0].1);
+
+    // Round 2: guest (original receiver) sends back inside the same room.
+    guest.send(Command::HostBatch { paths: vec![paths[1].clone()] });
+    assert!(
+        host.wait_for(Duration::from_secs(30), |c| name_completed(c, Direction::Receive, "reply.bin")),
+        "guest could not send back in the same room:\n{}\n{}",
+        host.summary(),
+        guest.summary()
+    );
+    assert!(
+        guest.wait_for(Duration::from_secs(20), |c| name_completed(c, Direction::Send, "reply.bin")),
+        "{}",
+        guest.summary()
+    );
+    assert_eq!(std::fs::read(host.saved_path().unwrap()).unwrap(), files[1].1);
+
+    // Round 3: the original sender sends again without leaving the room.
+    host.send(Command::HostBatch { paths: vec![paths[2].clone()] });
+    assert!(
+        guest.wait_for(Duration::from_secs(30), |c| name_completed(c, Direction::Receive, "again.bin")),
+        "host could not send again in the same room:\n{}\n{}",
+        guest.summary(),
+        host.summary()
+    );
+    assert!(
+        host.wait_for(Duration::from_secs(20), |c| name_completed(c, Direction::Send, "again.bin")),
+        "{}",
+        host.summary()
+    );
+    assert_eq!(std::fs::read(guest.saved_path().unwrap()).unwrap(), files[2].1);
+
+    // Neither side auto-left the room; the paired room code is unchanged.
+    for (label, client) in [("host", &host), ("guest", &guest)] {
+        let left = client
+            .events
+            .iter()
+            .any(|e| matches!(e, CoreEvent::Room(RoomStatus::None)));
+        assert!(!left, "{label} left the room after the transfer:\n{}", client.summary());
+        let last_paired = client.events.iter().rev().find_map(|e| match e {
+            CoreEvent::Room(RoomStatus::Paired { room, .. }) => Some(room.clone()),
+            _ => None,
+        });
+        assert_eq!(last_paired.as_deref(), Some(room.as_str()), "{label} room changed:\n{}", client.summary());
+    }
+
+    drop(host);
+    drop(guest);
+    server.shutdown();
+}
+
 /// Real-link check against a deployed signaling server (possibly an older
 /// `punchd` build without application-level heartbeat support).
 ///

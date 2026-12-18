@@ -205,6 +205,14 @@ impl AppView {
                 if let Some(dir) = picked {
                     self.download_dir = dir.clone();
                     self.send(Command::SetDownloadDir { dir });
+                    // Remember the choice across restarts.
+                    let saved = PersistedConfig {
+                        server_url: self.server_url.clone(),
+                        download_dir: Some(self.download_dir.clone()),
+                    };
+                    if let Err(e) = config::save(&saved) {
+                        self.error_banner = Some(format!("保存接收目录配置失败：{e}"));
+                    }
                     self.toast = Some(("接收目录已更新".to_string(), Instant::now()));
                     *changed = true;
                 }
@@ -385,12 +393,28 @@ impl AppView {
         )
     }
 
+    /// Sending is possible when no room exists yet (a new room is created) or
+    /// when the session is still in a paired room after a previous transfer
+    /// (the same room/path is reused; either side may send).
     fn can_host(&self) -> bool {
-        self.signaling_connected() && matches!(self.room, RoomStatus::None)
+        if !self.signaling_connected() {
+            return false;
+        }
+        match &self.room {
+            RoomStatus::None => true,
+            RoomStatus::Paired { .. } => {
+                self.transfer.as_ref().is_none_or(|t| !t.state.is_active())
+            }
+            _ => false,
+        }
     }
 
     fn can_join(&self) -> bool {
-        self.can_host()
+        self.signaling_connected() && matches!(self.room, RoomStatus::None)
+    }
+
+    fn in_paired_room(&self) -> bool {
+        matches!(self.room, RoomStatus::Paired { .. })
     }
 
     fn nat_type(&self) -> Option<NatType> {
@@ -759,6 +783,7 @@ impl AppView {
         };
         let saved = PersistedConfig {
             server_url: normalized.clone(),
+            download_dir: Some(self.download_dir.clone()),
         };
         if let Err(e) = config::save(&saved) {
             self.server_error = Some(format!("保存配置失败：{e}"));
@@ -2012,6 +2037,7 @@ impl AppView {
     fn render_quick_start(&self, cx: &mut Context<Self>) -> Div {
         let can_host = self.can_host();
         let can_join = self.can_join();
+        let in_paired = self.in_paired_room();
 
         let mut host_row = div()
             .id("quick-host")
@@ -2033,13 +2059,21 @@ impl AppView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(if can_host { TEXT } else { TEXT_3 }))
-                            .child("发送文件 · 创建房间"),
+                            .child(if in_paired {
+                                "发送文件 · 当前房间"
+                            } else {
+                                "发送文件 · 创建房间"
+                            }),
                     )
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(rgb(TEXT_3))
-                            .child("选择本地文件（可多选），生成 6 位房间码并等待对端加入"),
+                            .child(if in_paired {
+                                "选择本地文件（可多选），通过当前房间直接发送；双方可轮流发送"
+                            } else {
+                                "选择本地文件（可多选），生成 6 位房间码并等待对端加入"
+                            }),
                     ),
             )
             .child(
@@ -2133,7 +2167,9 @@ impl AppView {
                         div()
                             .text_size(px(11.))
                             .text_color(rgb(TEXT_3))
-                            .child(if self.room_code().is_some() {
+                            .child(if in_paired {
+                                "当前房间已连接，可继续发送文件，双方可互换收发"
+                            } else if self.room_code().is_some() {
                                 "当前已有房间，离开后可再次使用"
                             } else {
                                 "任选一种方式开始端到端传输"
@@ -2476,11 +2512,8 @@ impl AppView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .cursor_pointer()
                         .hover(|s| s.bg(rgb(0x15403D)))
-                        .child("开始新传输")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.send(Command::Leave);
-                            cx.notify();
-                        })),
+                        .child("继续发送文件")
+                        .on_click(cx.listener(|this, _, _, cx| this.pick_and_host(cx))),
                 ),
             );
         }

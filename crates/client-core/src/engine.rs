@@ -905,8 +905,10 @@ impl<'a> Session<'a> {
     }
 
     async fn cmd_host_batch(&mut self, paths: Vec<PathBuf>) {
-        if self.room.is_some() {
-            self.error("当前已在房间中，请先离开房间");
+        // The room is kept after a transfer completes: either side may start
+        // another send inside the same paired room (roles do not matter).
+        if self.outgoing.is_some() || self.pending_prepare.is_some() || self.active_incoming() {
+            self.error("当前有传输正在进行，请等待完成后再发送");
             return;
         }
         if paths.is_empty() {
@@ -932,10 +934,26 @@ impl<'a> Session<'a> {
             return;
         }
         let total = valid.len() as u32;
+        let existing_room = self.room.clone();
         self.reset_batch_state();
         self.batch_total = total;
         self.batch_done = 0;
         self.batch_queue = valid.into_iter().collect();
+
+        if let Some(code) = existing_room {
+            // Reuse the current room and network path: the peer is either
+            // already connected or will join shortly. Do not touch `self.role`
+            // (it describes the room membership, not who sends now).
+            self.log(
+                LogLevel::Info,
+                format!("正在通过当前房间 {code} 发送 {total} 个文件（等待确认）"),
+            );
+            if !self.start_next_queued(PreparePurpose::OfferToPeer) {
+                self.reset_batch_state();
+                self.error("没有可发送的文件（读取或计算校验和失败）");
+            }
+            return;
+        }
         self.role = Some(RoomRole::Host);
 
         // Create the room first and hash the first file in the background.
