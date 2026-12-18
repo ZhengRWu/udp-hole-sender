@@ -18,7 +18,7 @@ use punch_core::{
 };
 use punch_proto::{NatReport, NatType, PeerInfo, is_valid_room_code, normalize_room_code};
 
-use crate::config::{self, DEFAULT_SERVER_URL, PersistedConfig};
+use punch_core::config::{self, DEFAULT_SERVER_URL, PersistedConfig};
 use crate::text_field::{FieldGeometry, FieldKind, FieldPaint, TextField, field_element};
 use crate::theme::*;
 

@@ -1,0 +1,26 @@
+[package]
+name = "udp-punch-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "udp_punch_tui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "udp-punch-tui"
+path = "src/main.rs"
+
+[dependencies]
+punch-core = { path = "../client-core" }
+punch-proto = { path = "../proto" }
+anyhow.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+clap.workspace = true
+ratatui = "0.30"
+
+[dev-dependencies]
+punch-server = { path = "../server" }
+tempfile = "3"
+tokio.workspace = true

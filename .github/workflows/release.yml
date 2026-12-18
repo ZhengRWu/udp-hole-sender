@@ -114,14 +114,12 @@ jobs:
           for i in "${!targets[@]}"; do
             target="${targets[$i]}"
             kind="${kinds[$i]}"
+            arch="${target%%-*}"
             case "$target" in
-              x86_64-apple-darwin) arch=x86_64 ;;
-              aarch64-apple-darwin) arch=aarch64 ;;
-              x86_64-unknown-linux-gnu) arch=x86_64 ;;
-              aarch64-unknown-linux-gnu) arch=aarch64 ;;
-              *) arch=$(echo "$target" | cut -d- -f1) ;;
+              *-apple-darwin) os_tag=macos ;;
+              *-linux-gnu)    os_tag=linux ;;
+              *)              os_tag=other ;;
             esac
-            os_tag=$(echo "$target" | cut -d- -f2)
             label="${os_tag}-${arch}"
             rm -rf staging && mkdir -p staging
             cp "target/$target/release/punchd" staging/
@@ -166,7 +164,10 @@ jobs:
             $target = $targets[$i]
             $kind = $kinds[$i]
             $arch = ($target -split '-')[0]
-            $osTag = ($target -split '-')[1]
+            if ($target -like '*-pc-windows-msvc') { $osTag = 'windows' }
+            elseif ($target -like '*-apple-darwin') { $osTag = 'macos' }
+            elseif ($target -like '*-linux-gnu') { $osTag = 'linux' }
+            else { $osTag = 'other' }
             $label = "$osTag-$arch"
             if (Test-Path staging) { Remove-Item -Recurse -Force staging }
             New-Item -ItemType Directory -Force -Path staging | Out-Null

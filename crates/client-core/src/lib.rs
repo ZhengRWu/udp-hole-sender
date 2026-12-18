@@ -4,6 +4,7 @@
 //! [`Command`]s and consumes [`CoreEvent`]s, which keeps the GPUI render loop
 //! completely independent from networking.
 
+pub mod config;
 pub mod engine;
 pub mod io;
 pub mod nat;

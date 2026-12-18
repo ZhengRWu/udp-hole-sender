@@ -6,9 +6,10 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 mod app;
-mod config;
 mod text_field;
 mod theme;
+
+use punch_core::config;
 
 use std::path::PathBuf;
 
