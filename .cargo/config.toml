@@ -1,0 +1,6 @@
+# 使用清华 TUNA 稀疏索引，避免拉取数 GB 的 git 索引（项目级配置，不修改全局配置）
+[source.crates-io]
+replace-with = "tuna-sparse"
+
+[source.tuna-sparse]
+registry = "sparse+https://mirrors.tuna.tsinghua.edu.cn/crates.io-index/"
