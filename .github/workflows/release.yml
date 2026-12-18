@@ -20,38 +20,38 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Full bundles: signaling server (punchd) + GPUI desktop client (udp-punch)
+          # Windows x86_64: full bundle (server + GUI client)
           - os: windows-latest
             name: windows-x86_64
-            target: x86_64-pc-windows-msvc
-            ext: exe
-            kind: full
+            targets: ["x86_64-pc-windows-msvc"]
+            kinds: ["full"]
+            shell: pwsh
+          # Windows aarch64: server only (GPUI arm64 Windows client unverified)
+          - os: windows-latest
+            name: windows-aarch64
+            targets: ["aarch64-pc-windows-msvc"]
+            kinds: ["server"]
+            shell: pwsh
+          # Linux x86_64: full bundle
           - os: ubuntu-22.04
             name: linux-x86_64
-            target: x86_64-unknown-linux-gnu
-            ext: ""
-            kind: full
-          - os: macos-13
-            name: macos-x86_64
-            target: x86_64-apple-darwin
-            ext: ""
-            kind: full
-          - os: macos-14
-            name: macos-aarch64
-            target: aarch64-apple-darwin
-            ext: ""
-            kind: full
-          # Server-only bundles: headless punchd (pure Rust, cross-compilable)
-          - os: windows-latest
-            name: windows-aarch64-server
-            target: aarch64-pc-windows-msvc
-            ext: exe
-            kind: server
+            targets: ["x86_64-unknown-linux-gnu"]
+            kinds: ["full"]
+            shell: bash
+          # Linux aarch64: server only (cross-compiled)
           - os: ubuntu-22.04
-            name: linux-aarch64-server
-            target: aarch64-unknown-linux-gnu
-            ext: ""
-            kind: server
+            name: linux-aarch64
+            targets: ["aarch64-unknown-linux-gnu"]
+            kinds: ["server"]
+            shell: bash
+          # macOS: single Apple Silicon runner builds BOTH arches (native arm64
+          # + cross x86_64 via the same macOS SDK). One runner avoids the
+          # queue/cancellation caused by two concurrent macOS jobs.
+          - os: macos-14
+            name: macos
+            targets: ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+            kinds: ["full", "full"]
+            shell: bash
 
     steps:
       - name: Checkout
@@ -60,12 +60,12 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: ${{ join(matrix.targets, ',') }}
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          key: ${{ matrix.name }}
 
       # The repo pins a TUNA mirror for mainland-China builds; CI runners use
       # the official sparse registry instead for speed and reliability.
@@ -74,7 +74,7 @@ jobs:
         run: rm -f .cargo/config.toml
 
       - name: Install Linux GUI build dependencies
-        if: runner.os == 'Linux' && matrix.kind == 'full'
+        if: runner.os == 'Linux' && contains(matrix.kinds, 'full')
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -84,7 +84,7 @@ jobs:
             libssl-dev cmake protobuf-compiler
 
       - name: Install Linux aarch64 cross linker
-        if: matrix.name == 'linux-aarch64-server'
+        if: matrix.name == 'linux-aarch64'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
@@ -93,71 +93,104 @@ jobs:
           echo "CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++" >> "$GITHUB_ENV"
           echo "PKG_CONFIG_ALLOW_CROSS=1" >> "$GITHUB_ENV"
 
-      - name: Build server
-        shell: bash
-        run: cargo build --release -p punch-server --target ${{ matrix.target }}
-
-      - name: Build client (full bundles only)
-        if: matrix.kind == 'full'
-        shell: bash
-        run: cargo build --release -p udp-punch-client --target ${{ matrix.target }}
-
-      - name: Stage artifacts (Unix)
+      # ---- Build + package loop (one or more targets per runner) ----
+      - name: Build and package (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p staging
-          cp "target/${{ matrix.target }}/release/punchd" staging/
-          if [ "${{ matrix.kind }}" = "full" ]; then
-            cp "target/${{ matrix.target }}/release/udp-punch" staging/
-          fi
-          cp README.md staging/
-          printf '%s\n' \
-            '# udp-hole-sender' \
-            '' \
-            'P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).' \
-            '' \
-            '## Binaries' \
-            '- `punchd`  - headless signaling / NAT probe / TURN relay server' \
-            '- `udp-punch` - GPUI desktop client (full bundles only)' \
-            '' \
-            'See README.md for usage. Run `punchd --help` and `udp-punch --help` for options.' \
-            > staging/USAGE.txt
-          ARCHIVE="udp-hole-sender-${{ github.ref_name }}-${{ matrix.name }}.tar.gz"
-          tar czf "$ARCHIVE" -C staging .
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+          IFS=',' read -r -a targets <<< "${{ join(matrix.targets, ',') }}"
+          IFS=',' read -r -a kinds <<< "${{ join(matrix.kinds, ',') }}"
+          for i in "${!targets[@]}"; do
+            target="${targets[$i]}"
+            kind="${kinds[$i]}"
+            echo "===== Building $target ($kind) ====="
+            cargo build --release -p punch-server --target "$target"
+            if [ "$kind" = "full" ]; then
+              cargo build --release -p udp-punch-client --target "$target"
+            fi
+          done
 
-      - name: Stage artifacts (Windows)
+          for i in "${!targets[@]}"; do
+            target="${targets[$i]}"
+            kind="${kinds[$i]}"
+            case "$target" in
+              x86_64-apple-darwin) arch=x86_64 ;;
+              aarch64-apple-darwin) arch=aarch64 ;;
+              x86_64-unknown-linux-gnu) arch=x86_64 ;;
+              aarch64-unknown-linux-gnu) arch=aarch64 ;;
+              *) arch=$(echo "$target" | cut -d- -f1) ;;
+            esac
+            os_tag=$(echo "$target" | cut -d- -f2)
+            label="${os_tag}-${arch}"
+            rm -rf staging && mkdir -p staging
+            cp "target/$target/release/punchd" staging/
+            if [ "$kind" = "full" ]; then
+              cp "target/$target/release/udp-punch" staging/
+            fi
+            cp README.md staging/
+            {
+              echo '# udp-hole-sender'
+              echo
+              echo 'P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).'
+              echo
+              echo '## Binaries'
+              echo '- `punchd`   - headless signaling / NAT probe / TURN relay server'
+              if [ "$kind" = "full" ]; then
+                echo '- `udp-punch` - GPUI desktop client'
+              fi
+              echo
+              echo 'See README.md for usage. Run `punchd --help` for options.'
+            } > staging/USAGE.txt
+            archive="udp-hole-sender-${{ github.ref_name }}-${label}.tar.gz"
+            tar czf "$archive" -C staging .
+            echo "built $archive"
+          done
+
+      - name: Build and package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path staging | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/punchd.exe" staging/
-          if ("${{ matrix.kind }}" -eq "full") {
-            Copy-Item "target/${{ matrix.target }}/release/udp-punch.exe" staging/
+          $targets = "${{ join(matrix.targets, ',') }}".Split(',')
+          $kinds   = "${{ join(matrix.kinds, ',') }}".Split(',')
+          for ($i = 0; $i -lt $targets.Count; $i++) {
+            $target = $targets[$i]
+            $kind = $kinds[$i]
+            Write-Host "===== Building $target ($kind) ====="
+            cargo build --release -p punch-server --target $target
+            if ($kind -eq "full") {
+              cargo build --release -p udp-punch-client --target $target
+            }
           }
-          Copy-Item README.md staging/
-          @(
-            '# udp-hole-sender',
-            '',
-            'P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).',
-            '',
-            '## Binaries',
-            '- punchd.exe  - headless signaling / NAT probe / TURN relay server',
-            '- udp-punch.exe - GPUI desktop client (full bundles only)',
-            '',
-            'See README.md for usage. Run `punchd --help` and `udp-punch --help` for options.'
-          ) | Set-Content staging/USAGE.txt
-          $archive = "udp-hole-sender-${{ github.ref_name }}-${{ matrix.name }}.zip"
-          Compress-Archive -Path staging/* -DestinationPath $archive
-          Add-Content -Path $env:GITHUB_ENV -Value "ARCHIVE=$archive"
+          for ($i = 0; $i -lt $targets.Count; $i++) {
+            $target = $targets[$i]
+            $kind = $kinds[$i]
+            $arch = ($target -split '-')[0]
+            $osTag = ($target -split '-')[1]
+            $label = "$osTag-$arch"
+            if (Test-Path staging) { Remove-Item -Recurse -Force staging }
+            New-Item -ItemType Directory -Force -Path staging | Out-Null
+            Copy-Item "target/$target/release/punchd.exe" staging/
+            if ($kind -eq "full") {
+              Copy-Item "target/$target/release/udp-punch.exe" staging/
+            }
+            Copy-Item README.md staging/
+            $lines = @('# udp-hole-sender','','P2P UDP file transfer with NAT traversal and TURN relay fallback (Rust + GPUI).','','## Binaries','- punchd.exe  - headless signaling / NAT probe / TURN relay server')
+            if ($kind -eq "full") { $lines += '- udp-punch.exe - GPUI desktop client' }
+            $lines += @('','See README.md for usage. Run `punchd --help` for options.')
+            $lines | Set-Content staging/USAGE.txt
+            $archive = "udp-hole-sender-${{ github.ref_name }}-$label.zip"
+            Compress-Archive -Path staging/* -DestinationPath $archive
+            Write-Host "built $archive"
+          }
 
-      - name: Upload build artifact
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.name }}
-          path: ${{ env.ARCHIVE }}
+          path: |
+            *.tar.gz
+            *.zip
           if-no-files-found: error
 
   release:
