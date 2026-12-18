@@ -47,7 +47,7 @@ jobs:
           # macOS: single Apple Silicon runner builds BOTH arches (native arm64
           # + cross x86_64 via the same macOS SDK). One runner avoids the
           # queue/cancellation caused by two concurrent macOS jobs.
-          - os: macos-14
+          - os: macos-latest
             name: macos
             targets: ["aarch64-apple-darwin", "x86_64-apple-darwin"]
             kinds: ["full", "full"]
