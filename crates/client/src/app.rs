@@ -9,7 +9,7 @@ use chrono::Local;
 use gpui::{
     ClipboardItem, Context, Div, FocusHandle, FontWeight, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, SharedString, Window,
-    WindowControlArea, div, prelude::*, px, relative, rgb, rgba,
+    WindowControlArea, div, img, prelude::*, px, relative, rgb, rgba,
 };
 use punch_core::{
     Command, ConnectionPhase, CoreEvent, Direction, Engine, EngineConfig, LogLevel, PathMode,
@@ -986,7 +986,7 @@ impl AppView {
             .pr(px(8.))
             .flex_none()
             .window_control_area(WindowControlArea::Drag)
-            .child(icon_tile("⇄", ACCENT, ACCENT_BG, 28.0, 8.0, 14.0))
+            .child(img("icons/app.png").size(px(28.)).rounded(px(8.)))
             .child(
                 div()
                     .flex()

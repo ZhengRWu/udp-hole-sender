@@ -20,3 +20,9 @@ rfd = "0.15"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+
+[build-dependencies]
+embed-resource = "3.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

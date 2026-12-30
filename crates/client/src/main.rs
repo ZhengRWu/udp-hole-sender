@@ -11,15 +11,36 @@ mod theme;
 
 use punch_core::config;
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use clap::Parser;
 use gpui::{
-    App, AppContext, Bounds, TaskExt, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, AssetSource, Bounds, Result as GpuiResult, SharedString, TaskExt,
+    TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 use gpui_platform::application;
 
 use crate::app::{AppView, LaunchOptions};
+
+const APP_ICON_PNG: &[u8] = include_bytes!("../../../assets/icon.png");
+
+/// Embedded assets for GPUI `img()` elements (the brand logo in the top bar).
+struct AppAssets;
+
+impl AssetSource for AppAssets {
+    fn load(&self, path: &str) -> GpuiResult<Option<Cow<'static, [u8]>>> {
+        if path == "icons/app.png" {
+            Ok(Some(Cow::Borrowed(APP_ICON_PNG)))
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn list(&self, _path: &str) -> GpuiResult<Vec<SharedString>> {
+        Ok(vec![])
+    }
+}
 
 /// UDP 打洞文件传输客户端（GPUI 界面）
 #[derive(Parser, Debug, Clone)]
@@ -109,7 +130,7 @@ fn main() {
         auto_accept: args.auto_accept,
     };
 
-    application().run(move |cx: &mut App| {
+    application().with_assets(AppAssets).run(move |cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(1340.0), px(840.0)), cx);
         let launch = launch.clone();
         let window_title = window_title.clone();
@@ -117,6 +138,12 @@ fn main() {
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(1140.0), px(740.0))),
+                #[cfg(target_os = "linux")]
+                icon: Some(std::sync::Arc::new(
+                    image::load_from_memory(APP_ICON_PNG)
+                        .expect("valid embedded app icon")
+                        .to_rgba8(),
+                )),
                 // No native Windows title bar: the app draws its own top bar with
                 // minimize / fullscreen / close buttons and a draggable region.
                 titlebar: Some(TitlebarOptions {
